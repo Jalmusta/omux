@@ -298,13 +298,13 @@ flowchart LR
     CI --> APK["Build Android debug APK and run unit tests"]
     CI --> iOS["Build iPhone app for Simulator"]
     CI --> Pair["Check pairing with Omnix App"]
-    Tag["Version tag v*"] --> Pack["Package notarized Mac ZIP and signed appcast"]
-    Tag --> Installer["Build and test Windows x64 installer"]
-    Pack --> Verify["Checksum desktop release files"]
-    Installer --> Verify
-    Mobile["Latest Omnix-App release"] --> Draft
-    Verify --> Draft["Draft GitHub prerelease"]
-    Draft --> Review["Maintainer reviews and publishes"]
+    CI --> Gate["Merged into main, eligible, security checks passed"]
+    Gate --> Version["Select next version from PR labels"]
+    Version --> Pack["Build Mac, Windows and Linux packages"]
+    Pack --> Verify["Verify installers, update signatures and checksums"]
+    Mobile["Latest Omnix-App production APK"] --> Verify
+    Verify --> Publish["Publish GitHub release for tested commit"]
+    Tag["Manual version tag"] --> Draft["Draft prerelease"]
 ```
 
 | Workflow | Trigger | Output |
@@ -313,7 +313,7 @@ flowchart LR
 | [Security regressions](.github/workflows/security-regressions.yml) | Pull requests, pushes to `main`, or manual run | Account-isolation SQL tests and offline push delivery tests |
 | [Dependency review](.github/workflows/dependency-review.yml) | Pull requests | Blocks new dependencies with moderate or higher known vulnerabilities |
 | [CodeQL](.github/workflows/codeql.yml) | Pull requests to `main`, pushes to `main`, weekly, or manual run | Swift, Java/Kotlin, and JavaScript/TypeScript code scanning |
-| [Package preview release](.github/workflows/release.yml) | A pushed `v*` tag | Notarized Apple Silicon ZIP, signed macOS appcast, Windows and Linux x64 installers, signed desktop update manifest, checksums, and a link to the latest Omnix-App release |
+| [Desktop releases](.github/workflows/release.yml) | Eligible PR merged into `main` or manual version tag | Automatic releases include an ad hoc Mac ZIP, unsigned Windows installer, signed Linux installer, signed update feeds and checksums. Manual tags create drafts. See [release labels and signing](docs/app-updates.md#automatic-desktop-releases). |
 
 For a local iPhone build, follow the [manual simulator build instructions](Mobile/README.md#simulator-build).
 

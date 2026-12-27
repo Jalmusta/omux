@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Preserve consecutive main merges, including while signing is awaiting approval.
+  queue: max
 
 permissions:
   contents: read
@@ -46,6 +47,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - run: python3 -B -m unittest discover -s scripts -p test_release_plan.py
       - name: Show toolchain
         run: |
           xcodebuild -version
@@ -118,3 +120,16 @@ jobs:
           echo "Maven Central rate limited downloads. Retrying once via Google's mirror in 60 seconds."
           sleep 60
           ./gradlew --init-script ../scripts/android-central-mirror.init.gradle :app:assembleDebug :app:testDebugUnitTest
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Omnix-hq/omux'
+    needs: [windows, pairing-compatibility, macos, ios, android]
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/release.yml
+    secrets:
+      OMUX_UPDATE_PRIVATE_KEY: ${{ secrets.OMUX_UPDATE_PRIVATE_KEY }}

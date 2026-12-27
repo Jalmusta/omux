@@ -3,6 +3,10 @@ name: Windows preview package
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      release_version:
+        type: string
+        default: ''
     outputs:
       artifact-id:
         description: ID of the tested Windows preview installer artifact
@@ -33,6 +37,11 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: Windows/package-lock.json
+      - name: Set the release version in the runner checkout
+        if: inputs.release_version != ''
+        env:
+          VERSION: ${{ inputs.release_version }}
+        run: npm version "$env:VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
       - name: Install locked dependencies
         run: npm ci --ignore-scripts
       - name: Check and test the desktop package
@@ -78,7 +87,7 @@ jobs:
       - id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: omux-windows-x64-preview-${{ github.run_number }}-${{ github.run_attempt }}
+          name: omux-windows-x64-${{ inputs.release_version || 'preview' }}-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             Windows/preview/*-setup.exe
             Windows/preview/SHA256SUMS.txt

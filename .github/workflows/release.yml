@@ -1,6 +1,20 @@
-name: Package preview release
+name: Desktop releases
 
 on:
+  workflow_call:
+    secrets:
+      OMUX_UPDATE_PRIVATE_KEY:
+        required: true
+      MACOS_DEVELOPER_ID_P12_BASE64:
+        required: false
+      MACOS_DEVELOPER_ID_P12_PASSWORD:
+        required: false
+      MACOS_NOTARY_KEY_BASE64:
+        required: false
+      MACOS_NOTARY_KEY_ID:
+        required: false
+      MACOS_NOTARY_ISSUER_ID:
+        required: false
   push:
     tags: ["v*"]
 
@@ -8,7 +22,58 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            python3 scripts/release_plan.py
+          fi
+
+      - name: Require successful main security runs for this exact commit
+        if: github.ref == 'refs/heads/main' && steps.plan.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for workflow in security-regressions.yml codeql.yml; do
+            endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=1"
+            while true; do
+              run=$(gh api "$endpoint" --jq '.workflow_runs[0]')
+              status=$(jq -er .status <<< "$run")
+              if [[ "$status" == completed ]]; then
+                jq -e '.conclusion == "success"' <<< "$run" >/dev/null || {
+                  echo "$workflow did not pass for $GITHUB_SHA" >&2
+                  exit 1
+                }
+                break
+              fi
+              echo "Waiting for $workflow ($status)"
+              sleep 60
+            done
+          done
+
   linux:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
     name: Linux x64 desktop
     runs-on: ubuntu-24.04
     steps:
@@ -23,6 +88,7 @@ jobs:
         env:
           OMUX_UPDATE_PUBLIC_KEY: ${{ vars.OMUX_UPDATE_PUBLIC_KEY }}
         run: |
+          npm version "$VERSION" --no-git-tag-version --ignore-scripts --allow-same-version
           npm ci --ignore-scripts
           npm run check
           node --test test/updates.test.cjs
@@ -35,7 +101,11 @@ jobs:
           if-no-files-found: error
 
   macos:
-    needs: [windows, linux]
+    needs: [plan, windows, linux]
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    outputs:
+      notarized: ${{ steps.notarize.outcome == 'success' }}
     name: macOS Apple Silicon package
     runs-on: macos-26
     timeout-minutes: 50
@@ -48,12 +118,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Import Developer ID Application certificate
+      - name: Import an optional Developer ID certificate for manual previews
+        id: identity
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           MACOS_DEVELOPER_ID_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
           MACOS_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
         run: |
+          if [[ -z "$MACOS_DEVELOPER_ID_P12_BASE64$MACOS_DEVELOPER_ID_P12_PASSWORD" ]]; then
+            echo "No Developer ID certificate. Packaging an ad hoc preview."
+            exit 0
+          fi
           : "${MACOS_DEVELOPER_ID_P12_BASE64:?Configure the Developer ID Application certificate secret}"
           : "${MACOS_DEVELOPER_ID_P12_PASSWORD:?Configure the Developer ID certificate password secret}"
           umask 077
@@ -78,7 +154,8 @@ jobs:
           fi
           security list-keychains -d user -s "$keychain"
           printf 'OMUX_CODESIGN_IDENTITY=%s\n' "$identity" >> "$GITHUB_ENV"
-      - name: Build and verify the signed app
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+      - name: Build and verify the Apple Silicon app
         env:
           OMUX_UPDATE_PUBLIC_KEY: ${{ vars.OMUX_UPDATE_PUBLIC_KEY }}
           OMUX_EMBEDDED: "1"
@@ -87,17 +164,19 @@ jobs:
           : "${OMUX_UPDATE_PUBLIC_KEY:?Configure the Sparkle EdDSA public key variable}"
           # Advance beyond the local v0.2 preview build 200.
           OMUX_UPDATE_FEED_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/latest/download/appcast.xml" \
-            OMUX_VERSION="${GITHUB_REF_NAME#v}" OMUX_BUILD_NUMBER="$((GITHUB_RUN_NUMBER + 200))" ./scripts/build-app.sh release
+            OMUX_VERSION="$VERSION" OMUX_BUILD_NUMBER="$((GITHUB_RUN_NUMBER + 1000))" ./scripts/build-app.sh release
           codesign --verify --deep --strict dist/omux.app
           test "$(lipo -archs dist/omux.app/Contents/MacOS/omux)" = arm64
       - name: Remove signing keychain
-        if: always()
+        if: always() && startsWith(github.ref, 'refs/tags/')
         run: |
           keychain="$RUNNER_TEMP/omux-release-signing.keychain-db"
           if [[ -f "$keychain" ]]; then
             security delete-keychain "$keychain"
           fi
-      - name: Notarize, staple, and package the app
+      - name: Notarize and staple a Developer ID preview
+        id: notarize
+        if: steps.identity.outputs.configured == 'true'
         shell: bash
         env:
           MACOS_NOTARY_KEY_BASE64: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
@@ -131,6 +210,11 @@ jobs:
           xcrun stapler staple dist/omux.app
           xcrun stapler validate dist/omux.app
           spctl --assess --type execute --verbose=2 dist/omux.app
+      - name: Package the verified app
+        run: |
+          if [[ -z "${OMUX_CODESIGN_IDENTITY:-}" ]]; then
+            codesign -dv dist/omux.app 2>&1 | grep -Fx 'Signature=adhoc'
+          fi
           ditto -c -k --keepParent dist/omux.app omux-macos-arm64.zip
           cp .build/checkouts/SwiftTerm/LICENSE SwiftTerm-LICENSE.txt
           cp .build/checkouts/Sparkle/LICENSE Sparkle-LICENSE.txt
@@ -141,18 +225,25 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.windows.outputs.artifact-id }}
+          merge-multiple: true
           path: desktop-assets
       - name: Generate the signed desktop update feeds
         env:
           OMUX_UPDATE_PUBLIC_KEY: ${{ vars.OMUX_UPDATE_PUBLIC_KEY }}
           OMUX_UPDATE_PRIVATE_KEY: ${{ secrets.OMUX_UPDATE_PRIVATE_KEY }}
         run: |
-          node Windows/scripts/sign-desktop.cjs desktop-assets "${GITHUB_REF_NAME#v}"
+          : "${OMUX_UPDATE_PRIVATE_KEY:?Configure the existing Sparkle signing key}"
+          node Windows/scripts/sign-desktop.cjs desktop-assets "$VERSION"
+          linux="desktop-assets/omux-linux-x64-$VERSION.run"
+          signer=.build/artifacts/sparkle/Sparkle/bin/sign_update
+          printf '%s\n' "$OMUX_UPDATE_PRIVATE_KEY" | "$signer" --ed-key-file - -p "$linux" > "$linux.sig"
+          printf '%s\n' "$OMUX_UPDATE_PRIVATE_KEY" | "$signer" --verify --ed-key-file - "$linux" "$(cat "$linux.sig")"
+          mv "$linux.sig" .
           mv desktop-assets/desktop-updates.json desktop-assets/*.run .
           previous_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' HEAD^ 2>/dev/null || true)"
           notes="$RUNNER_TEMP/omux-release-notes.txt"
           {
-            printf 'Omux %s\n\n' "${GITHUB_REF_NAME#v}"
+            printf 'Omux %s\n\n' "$VERSION"
             if [[ -n "$previous_tag" ]]; then
               git log --no-merges -25 --format='• %s' "$previous_tag..HEAD"
             else
@@ -160,7 +251,7 @@ jobs:
             fi
           } > "$notes"
           ./scripts/build-macos-appcast.sh omux-macos-arm64.zip \
-            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" "$notes"
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION" "$notes"
       - name: Attest the final package
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
@@ -174,17 +265,22 @@ jobs:
             appcast.xml
             desktop-updates.json
             omux-linux-x64-*.run
+            omux-linux-x64-*.run.sig
             SwiftTerm-LICENSE.txt
             Sparkle-LICENSE.txt
             LICENSE
           if-no-files-found: error
 
   windows:
+    needs: plan
+    if: needs.plan.outputs.version != ''
+    with:
+      release_version: ${{ needs.plan.outputs.version }}
     uses: ./.github/workflows/windows-package.yml
 
-  draft:
-    name: Create draft release
-    needs: [macos, windows]
+  publish:
+    name: Publish tested merges or draft manual tags
+    needs: [plan, macos, windows]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -197,13 +293,15 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ needs.windows.outputs.artifact-id }}
+          merge-multiple: true
           path: release-assets/windows
-      - name: Verify Windows package and Android download, then create release draft
+      - name: Verify Windows package and Android download, then create the release
         working-directory: release-assets
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: v${{ needs.plan.outputs.version }}
+          NOTARIZED: ${{ needs.macos.outputs.notarized }}
         run: |
           shopt -s nullglob
           installers=(windows/omux-windows-x64-*-setup.exe)
@@ -226,12 +324,13 @@ jobs:
           mobile_repo=Omnix-hq/Omnix-App
           mobile_api="https://api.github.com/repos/$mobile_repo/releases/latest"
           mobile_downloads="https://github.com/bibek200620/Omnix-App/releases/latest"
+          curl --fail --silent --show-error --location --max-time 30 --output /dev/null "$mobile_downloads"
           mobile_release=$(curl --fail --silent --show-error --retry 2 --max-time 20 \
             "$mobile_api")
           mobile_tag=$(jq -er '
             select(.draft == false and .prerelease == false)
             | select(any(.assets[]?;
-                (.name == "omnix-android.apk" or .name == "omnix-android-debug.apk")
+                .name == "omnix-android.apk"
                 and .state == "uploaded" and .size > 0))
             | .tag_name | strings | select(length > 0)
           ' <<< "$mobile_release") || {
@@ -239,18 +338,35 @@ jobs:
             exit 1
           }
 
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            existing=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
+            if grep -Fxq "refs/tags/$TAG" <<< "$existing"; then
+              echo "Tag $TAG already exists. Refusing to reuse it." >&2
+              exit 1
+            fi
+            options=(--target "$GITHUB_SHA" --latest --title "Omux ${TAG#v}")
+          else
+            options=(--verify-tag --draft --prerelease --title "Omux ${TAG#v} preview")
+          fi
+          if [[ "$NOTARIZED" == true ]]; then
+            mac_note="The Apple Silicon app is Developer ID signed and notarized."
+          else
+            mac_note="The Apple Silicon app is ad hoc signed only, without Developer ID or notarization. Gatekeeper may block it."
+          fi
           cat > release-notes.md <<EOF
-          The macOS Apple Silicon ZIP contains a Developer ID-signed and notarized app.
+          ## macOS
+
+          $mac_note
 
           ## Windows
 
-          Download \`$windows_installer\` for Windows 11 x64 and verify it against \`SHA256SUMS.txt\`. This preview installer is unsigned and installs for the current user.
+          Download \`$windows_installer\` for Windows 11 x64 and verify it against \`SHA256SUMS.txt\`. This installer is unsigned and installs for the current user.
 
           If you installed an earlier Windows preview, quit Omux and uninstall it in Windows Settings before installing this build. Uninstall preserves your workspace data.
 
           ## Linux
 
-          Verify the Linux x64 installer against the checksums and run it with sh as your regular user. Omux installs in your home directory.
+          Verify the Linux x64 installer with its detached Ed25519 signature (.run.sig) and checksums and run it with sh as your regular user. Omux installs in your home directory.
 
           Open Updates at the bottom left on Windows and Linux or the Omux menu on Mac to enable automatic downloads.
 
@@ -260,10 +376,14 @@ jobs:
 
           [![Latest Omnix Android version](https://img.shields.io/badge/dynamic/json?url=$mobile_api&query=%24.tag_name&label=Omnix%20Android)]($mobile_downloads)
 
-          <!-- Omnix-App reported \`$mobile_tag\` as the latest release when this draft was created. -->
+          <!-- Omnix-App reported \`$mobile_tag\` as the latest release when this release was created. -->
           EOF
-          sha256sum omux-macos-arm64.zip appcast.xml desktop-updates.json omux-linux-x64-*.run "$windows_installer" windows-verification.json > SHA256SUMS.txt
-          gh release create "$TAG" omux-macos-arm64.zip appcast.xml desktop-updates.json omux-linux-x64-*.run "$windows_installer" windows-verification.json \
-            SHA256SUMS.txt LICENSE SwiftTerm-LICENSE.txt Sparkle-LICENSE.txt \
-            --verify-tag --draft --prerelease --title "Omux ${TAG#v} preview" --generate-notes \
-            --notes-file release-notes.md
+          linux="omux-linux-x64-${TAG#v}.run"
+          test "$windows_installer" = "omux-windows-x64-${TAG#v}-setup.exe"
+          files=(omux-macos-arm64.zip appcast.xml desktop-updates.json "$linux" "$linux.sig"
+                 "$windows_installer" windows-verification.json LICENSE SwiftTerm-LICENSE.txt Sparkle-LICENSE.txt)
+          for f in "${files[@]}"; do test -s "$f"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
+          gh release create "$TAG" "${files[@]}" SHA256SUMS.txt "${options[@]}" \
+            --generate-notes --notes-file release-notes.md

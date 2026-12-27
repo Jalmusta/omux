@@ -7,9 +7,32 @@ On update-enabled builds from v0.2.0, a new stable release triggers a desktop no
 
 Older builds without a compatible updater need one manual installation from the release page. Local test builds using a temporary key need a manual switch to production builds as well.
 
-## macOS
+## Automatic desktop releases
 
-Before tagging the first update-enabled release, configure these repository secrets in GitHub Actions. [Release workflow](../.github/workflows/release.yml)
+A push to `main` can publish only when GitHub identifies a merged PR with that exact commit as its merge result. Direct pushes, documentation-only PRs (files under `docs/` or Markdown and reStructuredText files), and commits already included in a stable version tag are skipped. Protect `main` with required reviews and restrict changes to the release workflows and scripts.
+
+Apply labels before merging. The first matching rule wins.
+
+| Label | Action |
+| --- | --- |
+| `skip-release` | Skip publication |
+| `breaking-change` | Increment major |
+| `feature` or `enhancement` | Increment minor |
+| `fix`, `bug`, or any other change | Increment patch |
+
+The workflow starts from the highest stable version in the package manifest or Git tags. The queue serializes consecutive main runs. Each build uses the tested commit and changes versions only on the runners. GitHub generates notes and tags that commit when the complete verified bundle is uploaded. Only the final publication job uses repository contents write access to create a release. No personal access token is needed.
+
+If a run fails, inspect the failed step and any incomplete draft before retrying. Rerun the full check workflow after fixing missing configuration. An existing tag blocks another release at that version. Do not move published tags or replace existing installers.
+
+The [build workflow](../.github/workflows/build.yml) checks all platforms and pairing. The [release workflow](../.github/workflows/release.yml) checks that Security regressions and CodeQL passed for the same commit. It requires the existing Sparkle key pair, with `OMUX_UPDATE_PRIVATE_KEY` in Actions secrets and `OMUX_UPDATE_PUBLIC_KEY` in Actions variables. A missing key or an invalid signature stops publication.
+
+On automatic releases the Apple Silicon ZIP uses ad hoc signing and has no Developer ID or notarization. The Windows EXE has no Authenticode signature. Gatekeeper or SmartScreen may warn or block installation. Sparkle signatures and the signed desktop update manifest remain required. The Linux installer also has a detached Ed25519 signature in the adjacent `.run.sig` file. Use the trusted update public key and verify the base64 signature against the exact downloaded bytes.
+
+[Get the Android app on GitHub](https://github.com/bibek200620/Omnix-App/releases/latest). Publication checks that the page opens and its release lists a nonempty production APK. Android packages stay in Omnix-App.
+
+## Manual macOS previews
+
+A manually pushed stable version tag creates a draft prerelease. Without a Developer ID certificate the Mac build remains ad hoc. To produce a notarized preview, configure the following repository secrets before pushing the tag.
 
 | Secret | Value |
 | --- | --- |
@@ -22,7 +45,7 @@ Before tagging the first update-enabled release, configure these repository secr
 
 Create and back up a dedicated EdDSA key with Sparkle’s `generate_keys` tool. Set the repository Actions **variable** `OMUX_UPDATE_PUBLIC_KEY` to the matching public key from `generate_keys -p`. Keep using the same Sparkle key and Developer ID identity for subsequent releases. Store the private key in the signing environment and a secure backup. [Sparkle signing guide](https://sparkle-project.org/documentation/#3-segue-for-security-concerns)
 
-1. Tag the release to run the packaging workflow. It signs and notarizes the Mac app, generates and verifies `appcast.xml`, and builds and tests the Windows installer from the same tag. The draft contains all three desktop packages, the signed desktop manifest, the appcast, the Windows verification record, and checksums. The appcast points to the Mac ZIP for that specific tag. [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+1. Tag the release to run the packaging workflow. With Apple credentials it signs and notarizes the Mac app. It generates and verifies `appcast.xml`, and builds and tests the Windows installer from the same tag. The draft contains all three desktop packages, the signed desktop manifest, the appcast, the Windows verification record, and checksums. The appcast points to the Mac ZIP for that specific tag. [Apple’s notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
 2. Test the download on a clean Mac. To test the update before exposing it to users, build a copy of the preceding release with an isolated HTTPS feed. Serve the candidate ZIP and a signed appcast that points to it on that HTTPS host. Verify the bottom-left download action, deferring, downloading, and relaunching before promoting the public draft.
 3. When ready to offer the update to installed copies, open the GitHub release draft, confirm it contains `appcast.xml` and `omux-macos-arm64.zip`, clear **Set as a pre-release**, select **Set as the latest release**, and publish. The app checks `/releases/latest/download/appcast.xml` on the repository. Drafts and prereleases stay outside that feed. [GitHub release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases)
 
@@ -44,7 +67,7 @@ For a custom feed, publish the signed appcast and the exact notarized ZIP it ref
 
 ## Windows and Linux
 
-Match the stable tag (for example `v0.2.0`) to the version in `Windows/package.json` and its lockfile. Both x64 builds embed the same `OMUX_UPDATE_PUBLIC_KEY` as the Mac build. The release workflow signs the version, names, lengths and SHA-256 hashes of both installers using `OMUX_UPDATE_PRIVATE_KEY`. Include `desktop-updates.json` alongside both installers in the same stable release. Clients verify the signature before downloading and recheck the installer before starting it. Keep the signing identity stable across releases.
+The workflow writes the selected version into the Windows and Linux package manifests and lockfiles on the runners. Both x64 builds embed the same `OMUX_UPDATE_PUBLIC_KEY` as the Mac build. The release workflow signs the version, names, lengths and SHA-256 hashes of both installers using `OMUX_UPDATE_PRIVATE_KEY`. Include `desktop-updates.json` alongside both installers in the same stable release. Clients verify the signature before downloading and recheck the installer before starting it. Keep the signing identity stable across releases.
 
 On Linux test the installer as a normal desktop user, including a terminal, keyring access, notification, upgrade and restart. [Linux instructions](../Windows/README.md#linux-x64)
 
