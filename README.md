@@ -14,20 +14,82 @@
 
 <p align="center">
   <a href="https://omux.site">Website</a> ·
-  <a href="#get-started">Get started</a> ·
+  <a href="#what-is-omnix">What is Omnix?</a> ·
+  <a href="#quick-installation">Install</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#how-to-contribute">Contribute</a> ·
   <a href="#explore-omux">Features</a> ·
   <a href="#documentation">Documentation</a> ·
   <a href="#keyboard-shortcuts">Shortcuts</a> ·
   <a href="#terminal-commands">CLI</a> ·
-  <a href="#faq">FAQ</a> ·
-  <a href="#architecture">Architecture</a> ·
   <a href="#build-and-release-automation">Build and release</a> ·
+  <a href="#faq">FAQ</a> ·
   <a href="#community">Community</a>
 </p>
 
-## Part of the Omnix ecosystem
+<a id="part-of-the-omnix-ecosystem"></a>
 
-Omux hosts terminals on your Mac. Pair it with [Omnix App](https://github.com/Omnix-hq/Omnix-App) to reach them from your phone. You can run [Omnix CLI](https://omnix-cli.site) in an Omux terminal and optionally link the CLI to the [hosted Omnix workspace](https://www.omni-x.co.in/). [Explore the Omnix ecosystem](https://www.omni-x.co.in/ecosystem).
+## What is Omnix?
+
+Omnix is a workspace for engineering teams to search technical documents, discuss decisions and track tasks. **Omux** is the desktop terminal in that ecosystem. Open a project folder, start a server in one pane and run tests in another. Local shells work without an account or a phone.
+
+Run [Omnix CLI](https://omnix-cli.site) in an Omux shell and optionally link it to your [hosted workspace](https://www.omni-x.co.in/). Pair [Omnix App](https://github.com/Omnix-hq/Omnix-App) to check the same terminal from your phone. [Explore the ecosystem](https://www.omni-x.co.in/ecosystem).
+
+[![Omux on Linux starts a local server, splits the terminal and shows a successful health check alongside the request log.](docs/screenshots/omux-demo.gif)](docs/screenshots/omux-demo.mp4)
+
+[Watch the 15-second demo (MP4)](docs/screenshots/omux-demo.mp4) · [Try it yourself](#try-the-demo)
+
+<a id="get-started"></a>
+
+## Quick installation
+
+Choose your package from [Omux releases](https://github.com/Omnix-hq/omux/releases). Compare its SHA-256 checksum with the matching entry in the same release’s `SHA256SUMS.txt` before installing.
+
+| Desktop | Package | Open your first project |
+| --- | --- | --- |
+| macOS 14+ · Apple Silicon | `omux-macos-arm64.zip` | Unzip, move **omux.app** to Applications, launch it and press **⌘O**. |
+| [Windows 11 x64](Windows/README.md#download-and-install) | `omux-windows-x64-<version>-setup.exe` | Run the per-user installer, open **Omux** from Start and click the folder icon. The preview installer is unsigned. |
+| [Linux x64](Windows/README.md#linux-x64) · glibc, GTK 3, NSS | `omux-linux-x64-<version>.run` | As your regular user, run `sh` followed by the downloaded filename. Open **Omux** from Applications and click the folder icon. |
+
+Choose a project folder. Press **⌘D** on Mac or **Ctrl+Shift+D** on Windows and Linux to open a second shell beside the first.
+
+**Optional phone access** · [Get the Android app on GitHub][omnix-mobile-latest] ![Latest Omnix Android version][omnix-mobile-version]
+
+On Android 8+ (ARM64), install the ARM64 APK and choose **Omux**. On iOS 17+, [build the iPhone app with Xcode](Mobile/README.md). Then [pair your phone](#connect-a-phone).
+
+The 0.1.0 and 0.1.1 Mac downloads use ad-hoc signing and were released without notarization. [Omux release notes and checksums](https://github.com/Omnix-hq/omux/releases)
+
+Starting with v0.2.0, update-enabled desktop builds announce new releases and keep a download button at the bottom left. Enable automatic downloads from the **Omux** menu on Mac or **Updates** on Windows and Linux. Save work before installing and restarting. [In-app updates](docs/app-updates.md)
+
+[omnix-mobile-latest]: https://github.com/bibek200620/Omnix-App/releases/latest
+[omnix-mobile-version]: https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FOmnix-hq%2FOmnix-App%2Freleases%2Flatest&query=%24.tag_name&label=Omnix%20Android
+
+<details>
+<summary>Build the Mac app from source</summary>
+
+Use macOS 14+ and Xcode 26+ with Swift 6.2 or later.
+
+```sh
+git clone https://github.com/Omnix-hq/omux.git
+cd omux
+./scripts/build-app.sh
+open dist/omux.app
+```
+
+Swift Package Manager fetches SwiftTerm and Sparkle. Use `./scripts/build-app.sh release` for an optimized build. See the [build and signing guide](docs/user-guide.md#build-and-run).
+
+</details>
+
+### Try the demo
+
+The clip uses the Linux desktop preview with sample shell prompts. To repeat it, open a checkout of this repository in Omux. You only need Python 3 and curl.
+
+1. In the first pane, run `python3 scripts/screenshot_demo.py`.
+2. Split right with **Ctrl+Shift+D** on Linux or Windows, or **⌘D** on Mac.
+3. In the new pane, run `curl -s http://127.0.0.1:8765/health | python3 -m json.tool`. In Windows PowerShell, use `curl.exe http://127.0.0.1:8765/health`.
+4. Look for `"status": "ok"` beside a `GET /health` log entry with HTTP 200. Press **Ctrl+C** in the first pane to stop the server.
+
+If port 8765 is busy, run the server with `--port 0` and use the port it prints. [More demo options](docs/screenshot-demo.md)
 
 ## Explore Omux
 
@@ -77,48 +139,7 @@ The diagrams illustrate the controls. The Android screenshots use sample data fr
 
 ### Browser
 
-Try the bundled demo in a terminal at the root of this repository.
-
-```sh
-python3 scripts/screenshot_demo.py --port 8765
-```
-
-On Mac, press **⇧⌘L** to open a browser on the right. Enter `http://127.0.0.1:8765/` in the address bar. Reload the page and watch the request appear in the shell. Return to that terminal and press **Control-C** to stop the server.
-
-## Get started
-
-| Platform | Download or build | Requirements |
-| --- | --- | --- |
-| Windows preview | [Install Omux and open your first workspace](Windows/README.md) | Windows 11 x64. PowerShell, Command Prompt, WSL, and a collapsible Windows sidebar with branch, activity and folder details. |
-| Linux preview | [Install the Linux desktop app](Windows/README.md#linux-x64) | x86-64, glibc, GTK 3, desktop keyring recommended |
-| macOS | [Download the preview ZIP](https://github.com/Omnix-hq/omux/releases) or build below | macOS 14+. The preview ZIP is Apple Silicon. |
-| Android | [Get the Android app on GitHub][omnix-mobile-latest] ![Latest Omnix Android version][omnix-mobile-version] | Android 8.0+ on ARM64 |
-| iPhone | [Build and run the Xcode project](Mobile/README.md) | iOS 17+, compatible Xcode, and device signing |
-
-On Mac, download the ZIP for your processor from Releases, extract it and move **omux.app** to Applications. Launch it and press **⌘O** to choose a project. On Windows, run the x64 installer and open the folder from the sidebar. For Android, open the latest Omnix-App release on your phone, install the ARM64 APK and switch to **Omux**. [Pair a device](#connect-a-phone).
-
-The 0.1.0 and 0.1.1 Mac downloads use ad-hoc signing and were released without notarization. [Omux release notes and checksums](https://github.com/Omnix-hq/omux/releases)
-
-Starting with v0.2.0, update-enabled desktop builds announce new releases and keep a download button at the bottom left. Enable automatic downloads from the **Omux** menu on Mac or **Updates** on Windows and Linux. Save work before installing and restarting. [In-app updates](docs/app-updates.md)
-
-[omnix-mobile-latest]: https://github.com/bibek200620/Omnix-App/releases/latest
-[omnix-mobile-version]: https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fapi.github.com%2Frepos%2FOmnix-hq%2FOmnix-App%2Freleases%2Flatest&query=%24.tag_name&label=Omnix%20Android
-
-<details>
-<summary>Build the Mac app from source</summary>
-
-Install Swift 6.2 or later.
-
-```sh
-git clone https://github.com/Omnix-hq/omux.git
-cd omux
-./scripts/build-app.sh
-open dist/omux.app
-```
-
-The build fetches SwiftTerm through Swift Package Manager. Use `./scripts/build-app.sh release` for an optimized build. See the [build and signing guide](docs/user-guide.md#build-and-run).
-
-</details>
+While the [demo server](#try-the-demo) is running on Mac, press **⇧⌘L** to open a browser on the right. Enter `http://127.0.0.1:8765/` in the address bar. Reload the page and watch the request appear in the shell.
 
 ## 0.2 preview workflow
 
@@ -248,6 +269,12 @@ See the [Android helper build instructions](Android/README.md#optional-built-in-
 
 ## Architecture
 
+A workspace groups panes and tabs around a project folder. On macOS, the Swift app draws the terminal with SwiftTerm. A separate `omux-pty` process owns the shell’s pseudoterminal (PTY), so closing the app can leave the shell running. On the next launch, Omux reconnects and replays recent output.
+
+The Windows and Linux previews share an [Electron interface](Windows/src/renderer.js) with xterm.js. In installed builds, **Quit and keep sessions** leaves a [local session host](Windows/src/session-host.cjs) running so the same profile can reconnect.
+
+### macOS session and control paths
+
 ```mermaid
 flowchart LR
     Shell["Shell or CLI program"] <-->|"PTY input and output"| Host["Omux PTY helper"]
@@ -257,6 +284,8 @@ flowchart LR
     Desktop -->|"Optional sign-in and device registration"| Directory["Omnix / Supabase"]
     Phone -->|"Optional account discovery"| Directory
 ```
+
+`omuxctl` sends local commands to the desktop over a socket. [Omnix CLI](https://github.com/Omnix-hq/Omnix-CLI) runs inside a shell like other terminal programs.
 
 Account discovery lists available Macs. Pairing is confirmed on the Mac, and each phone authenticates with its own device key. Terminal traffic goes directly between the Mac and phone.
 
@@ -286,7 +315,6 @@ sequenceDiagram
         O-->>P: Refresh or review on desktop
     end
 ```
-
 
 ## Build and release automation
 
@@ -321,7 +349,7 @@ For new, attested Omux Mac ZIPs, use `gh attestation verify <file> --repo Omnix-
 
 ## Nightly builds
 
-There is no scheduled public nightly channel in this checkout. For the latest tested changes, check [main branch builds](https://github.com/Omnix-hq/omux/actions/workflows/build.yml?query=branch%3Amain) and follow the [source build instructions](#get-started) at the revision you want. For packaged downloads, use [Releases](https://github.com/Omnix-hq/omux/releases).
+There is no scheduled public nightly channel in this checkout. For the latest tested changes, check [main branch builds](https://github.com/Omnix-hq/omux/actions/workflows/build.yml?query=branch%3Amain) and follow the [source build instructions](#quick-installation) at the revision you want. For packaged downloads, use [Releases](https://github.com/Omnix-hq/omux/releases).
 
 ## Project activity
 
@@ -359,12 +387,22 @@ On Mac, Strict Mode pauses control for verification every 30 minutes. Approve Mo
 
 Try the demo, share reproducible feedback with private output removed, improve this guide or [contribute a patch](CONTRIBUTING.md). Send sensitive findings through the [private reporting process](SECURITY.md).
 
+## How to contribute
+
+1. Choose a [good first issue](https://github.com/Omnix-hq/omux/labels/good%20first%20issue) and check for an existing pull request. Comment with what you can test.
+2. Branch from `main` unless the issue names a different base. Use the [component map](#architecture) to find the relevant code.
+3. Make one focused change. Follow the [build and test guide](CONTRIBUTING.md#build-and-test) for the affected platform and add a regression test for a bug when coverage is missing.
+4. Link the issue in your pull request, select **one** change type in the [template](.github/pull_request_template.md), and list the checks you ran. Use sample data for screenshots.
+
+For a first contribution without a phone or hosted service, try the [local demo](#try-the-demo) and improve its instructions. On a Mac with the [build prerequisites](CONTRIBUTING.md#build-and-test), run the loopback tests with `swift test --build-system native --filter MacTerminalConnectionTests`.
+
+Read the [contributing guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities [privately](SECURITY.md).
+
 ## Community
 
 - **Ask a question** in [GitHub Discussions Q&A](https://github.com/Omnix-hq/omux/discussions/14).
 - **Propose a decision** in the [project decision log](https://github.com/Omnix-hq/omux/discussions/13). Include the problem, proposed behavior, trade-offs, and verification.
-- **Pick an issue** from the [contributor backlog](https://github.com/Omnix-hq/omux/issues), including [good first issues](https://github.com/Omnix-hq/omux/labels/good%20first%20issue).
-- **Send a patch** using the [contributing guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
+- **Pick an issue** from the [contributor backlog](https://github.com/Omnix-hq/omux/issues) and follow [How to contribute](#how-to-contribute).
 - **Report a vulnerability privately** using the [security policy](SECURITY.md).
 
 ## Thanks to our contributors
