@@ -226,6 +226,16 @@ private struct WorkspaceCommands: Commands {
             Button("Close Workspace") { model.closeWorkspace(model.active) }
                 .disabled(model.workspaces.count == 1)
         }
+        CommandGroup(after: .pasteboard) {
+            Button("Copy Terminal Selection as One Line") {
+                model.activeTerminal?.view.copySelection(to: .general, style: .singleLine)
+            }
+            .disabled(model.activeTerminal?.hasSelection != true)
+            Button("Copy Terminal Selection Verbatim") {
+                model.activeTerminal?.view.copySelection(to: .general, style: .verbatim)
+            }
+            .disabled(model.activeTerminal?.hasSelection != true)
+        }
         CommandGroup(replacing: .saveItem) {
             Button("Save") {
                 if case .file(let document) = model.active.focusedPane.active.content { model.save(document) }
