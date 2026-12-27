@@ -47,6 +47,7 @@ if [[ -n "${OMUX_BUILD_NUMBER:-}" ]]; then
     plutil -replace CFBundleVersion -string "$OMUX_BUILD_NUMBER" "$plist"
 fi
 install -m 644 scripts/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+cp -R Sources/Omux/AgentIcons "$app/Contents/Resources/"
 if [[ -d "$bin_dir/SwiftTerm_SwiftTerm.bundle" ]]; then
     cp -R "$bin_dir/SwiftTerm_SwiftTerm.bundle" "$app/Contents/Resources/"
 fi

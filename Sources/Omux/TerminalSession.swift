@@ -390,6 +390,15 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private(set) var hasSelection = false
     private var agentPermissionPending = false
     private var lastHookSession: String?
+    private var reportedAgent: SidebarAgent?
+    private var foregroundAgent: SidebarAgent?
+
+    var sidebarAgent: SidebarAgent? {
+        guard isRunning else { return nil }
+        if case .agent(let provider, _) = connection { return SidebarAgent(provider) }
+        return reportedAgent ?? foregroundAgent
+    }
+
     private var codexAction: CodexActionKind?
     private var codexProgramActivity: TerminalActivity?
     private var codexProgramAction: CodexActionKind?
@@ -437,6 +446,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             if self?.hasSelection != selected { self?.hasSelection = selected }
         }
         view.onSubmit = { [weak self] in
+            self?.scheduleDirectoryRefresh()
             guard let self, self.activity == .blocked, self.codexAction == nil else { return }
             self.reportActivity(.working)
         }
@@ -475,6 +485,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
                               currentDirectory: directory.path)
         }
         isRunning = view.process.running
+        if isRunning { scheduleDirectoryRefresh() }
         if !isRunning { view.feed(text: "omux: \(self.connection?.unavailableMessage ?? "could not start \(shell)")\r\n") }
         hub.register(info, screen: { [weak self] in self?.screen() ?? [] }, appearance: { [weak self] in
             guard let self else { return nil }
@@ -631,6 +642,13 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     }
 
     func reportAgentEvent(_ event: AgentHookEvent, directory: URL? = nil) {
+        if event.kind == .sessionEnd {
+            if event.sessionID == lastHookSession, reportedAgent == SidebarAgent(event.provider) {
+                reportedAgent = nil
+            }
+        } else {
+            reportedAgent = SidebarAgent(event.provider)
+        }
         if event.provider == .codex, connection?.sshEndpoint == nil {
             if event.kind == .sessionEnd || event.kind == .sessionStart {
                 footerDirectory = nil
@@ -649,6 +667,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         guard bytes.count <= 120, let payload = String(bytes: bytes, encoding: .utf8) else { return }
         let fields = payload.split(separator: ":")
         if fields == ["state=clear"] {
+            if reportedAgent == .codex { reportedAgent = nil }
             hookDirectory = nil
             footerDirectory = nil
             approvalDisplay = .inactive
@@ -676,6 +695,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             codexTitleRequiresAction = false
             approvalDisplay = .inactive
         }
+        if !view.applyingReplay { reportedAgent = .codex }
         codexProgramActivity = state
         view.codexActive = true
         codexProgramAction = action
@@ -804,18 +824,26 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         return directory
     }
 
+    private func refreshForegroundAgent() {
+        guard connection == nil, let pid = processID, let info = Self.processInfo(pid),
+              let foreground = pid_t(exactly: info.e_tpgid), foreground > 0,
+              let name = Self.processName(foreground) else { return }
+        // A killed agent may never emit SessionEnd. Drop its logo when the shell takes back the TTY.
+        if foreground == pid, reportedAgent != nil, ["zsh", "bash", "fish", "sh", "nu", "tcsh"].contains(name) {
+            reportedAgent = nil
+        }
+        let agent = SidebarAgent.foreground(pid: foreground, name: name)
+        if foregroundAgent != agent { foregroundAgent = agent }
+    }
+
     // Without hooks the live Codex footer can be the only place showing the thread folder.
     // Only inspect the footer at the live edge, never commands, titles or scrollback.
     private func refreshCodexDirectory() {
         guard isRunning, connection?.sshEndpoint == nil, hookDirectory == nil else { return }
         // Some Codex builds do not send OSC 7501. Require their foreground process instead.
-        if !view.codexActive {
-            guard let pid = processID, let info = Self.processInfo(pid),
-                  let foreground = pid_t(exactly: info.e_tpgid), foreground > 0,
-                  Self.processName(foreground) == "codex" else {
-                if footerDirectory != nil { footerDirectory = nil }
-                return
-            }
+        if !view.codexActive && foregroundAgent != .codex {
+            if footerDirectory != nil { footerDirectory = nil }
+            return
         }
         guard !view.canScroll || view.scrollPosition >= 1 else { return }
         let terminal = view.getTerminal()
@@ -851,6 +879,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             guard let self else { return }
             self.directoryRefreshScheduled = false
             self.refreshDirectory()
+            self.refreshForegroundAgent()
             self.refreshCodexDirectory()
         }
     }
