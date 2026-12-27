@@ -44,6 +44,10 @@ Use the pin to keep a workspace at the top across restarts. The arrows in the he
 
 ## Agent preview on Windows and Linux
 
+The sidebar shows up to two different coding agent logos, with the focused agent first. Hover over a workspace for the full list. A number beside the name counts its terminal panes when more than one is open. Other recognized AI tools use a terminal with a spark. Windows checks local shell child processes and Linux checks the foreground job. In WSL and remote shells, detection relies on Codex status messages.
+
+Select terminal text and press **Ctrl+C** to remove trailing padding and join likely wrapped links, paths and prose in interactive output. With no selection, **Ctrl+C** still interrupts the terminal program. For precise control, press **Ctrl+Shift+P** and choose **Copy terminal selection verbatim** or **Copy terminal selection as one line**.
+
 Open **Omnix** in the sidebar after signing in. Select a workspace or subspace, then Tasks, Decisions or Initiatives. Filter by title or use **Assigned to me** for tasks. Open the title in your browser or choose **Workspace…** on a task to select a folder. Use **Copy linked work URL** in the command palette to retrieve the link later.
 
 **GitHub** lists repository issues using an authenticated GitHub CLI. Select an issue state, filter by title and load more pages. **Changes** opens the unstaged diff. Use the command palette for staged changes. Use **Share with phone** for a ten-minute snapshot of the displayed list or diff. In a commit or PR draft, **Import phone draft** retrieves text for the same shared diff. Review it locally before copying.

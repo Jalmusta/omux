@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('omux', Object.freeze({
     close: id => ipcRenderer.invoke('terminal:close', id),
     onPhoneScreen: callback => listen('terminal:phone-screen', callback),
     onOutput: callback => listen('terminal:output', callback),
+    onAgent: callback => listen('terminal:agent', callback),
     onExit: callback => listen('terminal:exit', callback)
   }
 }));

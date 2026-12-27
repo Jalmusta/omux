@@ -8,6 +8,11 @@ function bundleFiles(root) {
     'wsl.cjs', 'preview-smoke.cjs', 'preload.cjs', 'index.html', 'renderer.js', 'terminal-replay.js', 'styles.css'
   ];
   return {
+    'terminal-agents.cjs': path.join(root,'src/terminal-agents.cjs'),
+    'terminal-tools.js': path.join(root,'src/terminal-tools.js'),
+    ...Object.fromEntries(['codex','claudecode','antigravity','gemini','amp','opencode','pi','cursor','githubcopilot']
+      .map(name => ['agent-'+name+'.svg', path.resolve(root,'../Sources/Omux/AgentIcons/'+name+'.svg')])),
+    'LobeIcons-LICENSE.txt': path.resolve(root,'../Sources/Omux/AgentIcons/LobeIcons-LICENSE.txt'),
     ...Object.fromEntries(app.map(name => [name, path.join(root, 'src', name)])),
     'CommandRules.json': path.resolve(root, '../Sources/OmuxSessions/Resources/CommandRules.json'),
     'DesignPicker.txt': path.resolve(root, '../Sources/OmuxSessions/Resources/DesignPicker.txt'),
