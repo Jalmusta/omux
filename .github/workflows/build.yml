@@ -7,7 +7,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # PR jobs supersede their own older runs below, without waiting on a stale build.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_id || github.ref }}
   # Preserve consecutive main merges, including while signing is awaiting approval.
   queue: max
 
@@ -16,9 +17,15 @@ permissions:
 
 jobs:
   windows:
+    concurrency:
+      group: build-windows-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     uses: ./.github/workflows/windows-package.yml
 
   pairing-compatibility:
+    concurrency:
+      group: build-pairing-compatibility-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     name: Omux and Omnix App pairing
     runs-on: macos-26
     timeout-minutes: 15
@@ -40,6 +47,9 @@ jobs:
       - run: bash omux/scripts/check-pairing-compatibility.sh Omnix-App
 
   macos:
+    concurrency:
+      group: build-macos-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     name: macOS build and Swift tests
     runs-on: macos-26
     timeout-minutes: 30
@@ -73,6 +83,9 @@ jobs:
         run: swift test --no-parallel --build-system native --cache-path "$PWD/.build/cache" --config-path "$PWD/.build/config" --security-path "$PWD/.build/security"
 
   ios:
+    concurrency:
+      group: build-ios-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     name: iPhone simulator build
     runs-on: macos-26
     timeout-minutes: 20
@@ -90,6 +103,9 @@ jobs:
             -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 
   android:
+    concurrency:
+      group: build-android-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     name: Android APK build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
