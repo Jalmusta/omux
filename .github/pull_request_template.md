@@ -12,6 +12,12 @@ GitHub Actions applies the label for you, including on PRs from forks.
 - [ ] `type: testing` Add coverage or verify behavior
 - [ ] `maintenance` Update dependencies, builds or automation
 
+## Release
+
+- [ ] `skip-release` Skip release
+
+Optional with any change type. Keep one change type checked. Builds and tests still run.
+
 ## Changes
 
 Describe the user-visible behavior and link related issues.

@@ -41,6 +41,10 @@ installation path and rerun setup. Workspace data stays under
 
 Use the top-left sidebar icon to hide or show **Windows**. The plus creates a new terminal and the folder beside it adds a project. The phone, account and open-folder icons are on the right. Hover over an icon for its action or over a workspace for its full path.
 
+Right-click a workspace to pin, rename or move it within its pinned or unpinned group. **Edit Workspace Details** saves a description and group, visible when you hover over the row. You can also override terminal font size and scrollback for the workspace. Choose the default settings to inherit them again. These actions work without switching terminals.
+
+For GitHub repositories, install GitHub CLI and sign in with `gh auth login`. **Pull Request Status** shows the current branch’s PR, checks and review status. **Open PR** opens it in your browser. **Build Status and Log** looks for the latest workflow with “build” in its name among the branch’s 30 most recent GitHub Actions runs. If none matches, it shows the newest run. Open the log to inspect its jobs.
+
 Use the pin to keep a workspace at the top across restarts. The arrows in the header revisit workspaces. Double-click the selected workspace to rename it. The terminal strip contains the shell picker, new terminal, web preview and split controls. The bottom bar shows updates, the active path, Git branch when available, received files and pane count.
 
 ## Agent preview on Windows and Linux

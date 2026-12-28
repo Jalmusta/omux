@@ -27,35 +27,36 @@ jobs:
     name: PostgreSQL account isolation
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    services:
-      postgres:
-        image: public.ecr.aws/docker/library/postgres:17
-        env:
-          POSTGRES_DB: omux_ci
-          POSTGRES_PASSWORD: omux_ci
-        options: >-
-          --health-cmd "pg_isready -U postgres -d omux_ci"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - name: Apply migrations and check isolation
-        env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        shell: bash
         run: |
+          image=postgres:17
+          if ! docker pull "$image"; then
+            image=public.ecr.aws/docker/library/postgres:17
+            docker pull "$image"
+          fi
+          docker run --rm -i --network none --user postgres \
+            -v "$PWD/supabase:/sql:ro" "$image" bash -e <<'SQL_TESTS'
+          initdb -D /tmp/pgdata > /dev/null
+          pg_ctl -D /tmp/pgdata -l /tmp/postgres.log -o "-k /tmp -h ''" -w start
+          export PGHOST=/tmp
+          createdb omux_ci
           run_sql() {
-            docker exec -i "$POSTGRES_CONTAINER" psql -U postgres -d omux_ci -X -v ON_ERROR_STOP=1 "$@"
+            psql -U postgres -d omux_ci -X -v ON_ERROR_STOP=1 "$@"
           }
-          run_sql < supabase/tests/fixtures/auth.sql
-          for migration in supabase/migrations/*.sql; do
+          run_sql < /sql/tests/fixtures/auth.sql
+          for migration in /sql/migrations/*.sql; do
             run_sql --single-transaction -f - < "$migration"
           done
-          for test in supabase/tests/*.sql; do
+          for test in /sql/tests/*.sql; do
+            echo "$test"
             run_sql < "$test"
           done
+          SQL_TESTS
 
   desktop-trust:
     name: Desktop command review and update signatures

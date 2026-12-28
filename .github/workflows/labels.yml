@@ -5,19 +5,21 @@ on:
     branches: [main]
     paths:
       - .github/workflows/labels.yml
+      - .github/scripts/pr_event.py
       - .github/scripts/labels.py
       - .github/scripts/test_labels.py
       - .github/pull_request_template.md
   workflow_dispatch:
   issues:
     types: [opened, reopened, edited, labeled]
-  pull_request_target:
-    types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled]
+  workflow_run:
+    workflows: [PR metadata]
+    types: [completed]
 
 permissions: {}
 
 concurrency:
-  group: labels-${{ github.event.pull_request.number || github.event.issue.number || 'catalog' }}
+  group: labels-${{ github.event.workflow_run.head_sha || github.event.issue.number || 'catalog' }}
   cancel-in-progress: false
 
 jobs:
@@ -39,6 +41,7 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /.github/scripts/pr_event.py
             /.github/scripts/labels.py
             /.github/scripts/test_labels.py
             /.github/pull_request_template.md

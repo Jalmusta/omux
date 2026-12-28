@@ -104,3 +104,42 @@ test('Omux account links match the project UUID and synced issue workspace',asyn
   await assert.rejects(client.work({...change,projectID:'../invalid'}));
   await assert.rejects(client.work({...change,previous:issue}));
 });
+
+test('workspace menu reflects the clicked row and persists its details', () => {
+  const {workspaceMenu} = require('../src/project-actions.cjs');
+  const items = workspaceMenu({pinned:true,up:false,down:true,number:260}).filter(i=>i.id);
+  assert.deepEqual(items.map(i=>i.label),['Unpin Workspace','Rename Workspace…','Edit Workspace Details…',
+    'Build Status and Log…','Pull Request Status…','Open PR #260','Move Up','Move Down']);
+  assert.equal(items.at(-2).enabled,false);
+  assert.equal(items.at(-1).enabled,true);
+  const data = freshWorkspace();
+  Object.assign(data.tabs[0],{note:' hello\nworld ',group:'dev',fontSize:17,scrollback:2000});
+  const tab = validateWorkspace(data,null).tabs[0];
+  assert.equal(tab.note,'hello world');
+  assert.equal(tab.group,'dev');
+  assert.equal(tab.fontSize,17);
+  assert.equal(tab.scrollback,2000);
+  Object.assign(data.tabs[0],{fontSize:-1,scrollback:1e9});
+  const sanitized = validateWorkspace(data,null).tabs[0];
+  assert.equal(sanitized.fontSize,undefined);
+  assert.equal(sanitized.scrollback,undefined);
+});
+
+test('workspace status uses the selected checkout and restricts external links', async () => {
+  const {activity} = require('../src/project-actions.cjs');
+  const folder = path.resolve('.');
+  const run = async (file,args,options) => {
+    assert.equal(options.cwd,folder);
+    if (file === 'git') return {stdout:'feature/example\n'};
+    assert.equal(file,'gh');
+    if (args[0] === 'run') {
+      assert.ok(args.includes('--branch=feature/example'));
+      return {stdout:JSON.stringify([{name:'Build',conclusion:'success',url:'https://github.com/a/b/actions/runs/12'}])};
+    }
+    return {stdout:JSON.stringify({number:260,state:'OPEN',url:'https://github.com/a/b/pull/260',
+      statusCheckRollup:[{name:'Swift',conclusion:'SUCCESS'}]})};
+  };
+  assert.match((await activity(folder,'pr',run)).text,/Swift · SUCCESS/);
+  assert.match((await activity(folder,'build',run)).text,/success/);
+  await assert.rejects(activity(folder,'pr',async()=>({stdout:'{"number":2,"url":"file:///pull/2"}'})));
+});

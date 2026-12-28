@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld('omux', Object.freeze({
     explain: (lines,selection) => ipcRenderer.invoke('workspace:explain',lines,selection),
     copy: text => ipcRenderer.invoke('workspace:copy', text),
     choose: () => ipcRenderer.invoke('workspace:choose'),
+    menu: options => ipcRenderer.invoke('workspace:menu',options),
+    activity: (folder,kind,open) => ipcRenderer.invoke('workspace:activity',folder,kind,open),
     issues: (folder,state,page) => ipcRenderer.invoke('workspace:issues',folder,state,page),
     diff: (folder,staged) => ipcRenderer.invoke('workspace:diff',folder,staged),
     commands: folder => ipcRenderer.invoke('workspace:commands', folder),

@@ -77,7 +77,7 @@ import Testing
     let terminal = TerminalSession(directory: directory, workspaceID: UUID(), hub: SessionHub(),
                                    localCommand: .init(executable: "/bin/zsh", arguments: ["-f"]))
     defer { terminal.close() }
-    terminal.send(Data("/usr/bin/python3 ./agy\r".utf8))
+    terminal.send(Data("sleep 1; /usr/bin/python3 ./agy\r".utf8))
     for _ in 0..<100 where terminal.sidebarAgent == nil { try await Task.sleep(for: .milliseconds(30)) }
     #expect(terminal.sidebarAgent == .antigravity)
     terminal.send(Data([3]))

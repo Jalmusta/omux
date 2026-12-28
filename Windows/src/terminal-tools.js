@@ -8,8 +8,35 @@ const terminalTools = (() => {
 
   // Only confirmed process changes reach the renderer. Keep permission state separate.
   function agentChanged(pane, agent) {
-    if (pane.agent === 'codex' && agent !== 'codex') pane.codex = false;
+    if (pane.agent === 'codex' && agent !== 'codex') {
+      pane.codex = false;
+      pane.output?.departed(pane.pendingOutput());
+    }
     pane.agent = agent;
+  }
+
+  // xterm parses writes asynchronously. Mark the last buffered byte from the
+  // old process so a delayed OSC cannot restore its logo after a selection.
+  function liveOutput(terminal) {
+    let boundary = null;
+    return {
+      acceptsStatus() { return !boundary; },
+      departed(queue) {
+        const current = boundary = {};
+        const drained = () => { if (boundary === current) boundary = null; };
+        if (queue) queue.push(drained);
+        else terminal.write('', drained);
+      },
+      flush(queue, done) {
+        let start = 0;
+        for (let i = 0; i < queue.length; i++) {
+          if (typeof queue[i] !== 'function') continue;
+          terminal.write(queue.slice(start, i).join(''), queue[i]);
+          start = i + 1;
+        }
+        if (start < queue.length || done) terminal.write(queue.slice(start).join(''), done);
+      }
+    };
   }
 
   function indicators(models, active, panes) {
@@ -71,7 +98,8 @@ const terminalTools = (() => {
       if (previous !== undefined) {
         const token = previous.slice(previous.lastIndexOf(' ') + 1);
         const path = /^(https?:\/\/|[~.]?\/|[a-z]:[\\/]|\\\\|\.\\)/i.test(token);
-        if (!single && shellBoundary.test(content)) {
+        const pathSegment = /[\\/]$/.test(token) && !/[\s;]/.test(content);
+        if (!single && !pathSegment && shellBoundary.test(content)) {
           separator = newline;
         } else if ((interactive || single) && content && (path || continued) && gap >= 0 && gap <= 2 &&
             indent <= 4 && !/^(-|•)/.test(content)) {
@@ -90,7 +118,7 @@ const terminalTools = (() => {
     }
     return result || original;
   }
-  return {agentChanged, indicators, capture, copyText};
+  return {agentChanged, liveOutput, indicators, capture, copyText};
 })();
 
 if (typeof module !== 'undefined') module.exports = terminalTools;

@@ -72,7 +72,8 @@ body > header, body > .toolbar, body > footer { grid-column: 1 / -1; }
 #branch { color:#a8caff; overflow-wrap:anywhere; }
 .rail-actions { display:flex; gap:5px; }
 #naming { border:1px solid var(--border); border-radius:12px; padding:20px; }
-#workspace-name { display:block; margin:12px 0; padding:8px; font:inherit; }
+.workspace-activity { white-space:pre-wrap; overflow-wrap:anywhere; max-height:55vh; overflow:auto; }
+#naming input { display:block; margin:12px 0; padding:8px; font:inherit; }
 .terminal-view .xterm, .terminal-view .xterm .xterm-viewport, .terminal-view .xterm .xterm-screen { cursor:default; }
 .terminal-view .xterm:active .xterm-screen { cursor:text; }
 dialog { background:var(--panel); color:inherit; border:1px solid #435063; border-radius:14px; max-width:min(460px,90vw); padding:22px; }

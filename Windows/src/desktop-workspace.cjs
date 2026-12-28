@@ -87,6 +87,21 @@ function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost
     'workspace:copy': text => {
       if (typeof text === 'string' && text.length <= 16000000) require('electron').clipboard.writeText(text);
     },
+    'workspace:menu': options => {
+      if (stopping) return;
+      const { Menu } = require('electron');
+      return new Promise(resolve => {
+        const template = require('./project-actions.cjs').workspaceMenu(options);
+        const menu = Menu.buildFromTemplate(template.map(({id,...item}) =>
+          id ? {...item,click:()=>resolve(id)} : item));
+        menu.popup({window, callback:()=>setImmediate(resolve,null)});
+      });
+    },
+    'workspace:activity': async (folder,kind,open) => {
+      const result = await require('./project-actions.cjs').activity(checked(folder),kind);
+      if (open === true && !stopping) await require('electron').shell.openExternal(result.url);
+      return result;
+    },
     'workspace:issues': (folder,state,page) => require('./project-actions.cjs').issues(checked(folder),state,page),
     'workspace:diff': (folder,staged) => require('./project-actions.cjs').diff(checked(folder),staged),
     'workspace:commands': folder => require('./project-actions.cjs').commands(checked(folder)),

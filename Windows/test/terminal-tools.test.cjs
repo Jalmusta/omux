@@ -4,7 +4,7 @@ const {randomUUID} = require('node:crypto');
 const {setTimeout: delay} = require('node:timers/promises');
 const {terminalSessions} = require('../src/terminal.cjs');
 const {identify, linuxAgent, windowsAgents} = require('../src/terminal-agents.cjs');
-const {agentChanged, capture, copyText, indicators} = require('../src/terminal-tools.js');
+const {agentChanged, liveOutput, capture, copyText, indicators} = require('../src/terminal-tools.js');
 const {codexStatus} = require('../src/codex-status.js');
 const {assetForURL} = require('../src/assets.cjs');
 const {bundleFiles} = require('../scripts/bundle.cjs');
@@ -111,6 +111,9 @@ test('copy uses the final row of terminal cells and preserves shell boundaries',
   }
   const marks = '/tmp/' + 'a\u0301'.repeat(7) + '\n  file';
   assert.equal(copy(marks),marks);
+  assert.equal(copy('https://example.com/\n  if'),'https://example.com/if');
+  const shell = 'cd /some/long/path/\nif test -f README';
+  assert.equal(copy(shell),shell);
   const block = 'if test -f README\nthen\n  echo ok\nfi';
   assert.equal(copy(block),block);
   assert.equal(copy(block,'single'),'if test -f README then echo ok fi');
@@ -128,6 +131,20 @@ test('only departure of an observed Codex process invalidates its OSC logo', () 
   pane.codex = true;
   agentChanged(pane,null);
   assert.equal(pane.codex,false);
+});
+
+test('selection buffers discard departed Codex logos before accepting fresh status', () => {
+  const writes = [];
+  const output = liveOutput({write:(data, done) => writes.push({data, done})});
+  const pane = {agent:'codex', codex:true, output, pendingOutput:()=>queue};
+  const queue = ['old'];
+  agentChanged(pane, null);
+  queue.push('new');
+  output.flush(queue);
+  assert.deepEqual(writes.map(w => w.data), ['old','new']);
+  assert.equal(output.acceptsStatus(),false);
+  writes[0].done();
+  assert.equal(output.acceptsStatus(),true);
 });
 
 test('startup detection retries missing agents, survives a failed batch and stops polling idle panes', async t => {

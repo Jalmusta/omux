@@ -2,17 +2,18 @@ name: Contributor welcome and review signals
 on:
   issues:
     types: [opened, reopened, edited]
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_run:
+    workflows: [PR metadata]
+    types: [completed]
 
 permissions: {}
 concurrency:
-  group: triage-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: triage-${{ github.event.workflow_run.head_sha || github.event.issue.number }}
   cancel-in-progress: false
 
 jobs:
   triage:
-    if: github.event_name == 'issues' || github.event.pull_request.base.ref == 'main'
+    if: github.event_name == 'issues' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

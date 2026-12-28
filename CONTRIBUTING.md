@@ -6,7 +6,9 @@ Read the [code of conduct](CODE_OF_CONDUCT.md) before participating. Use [GitHub
 
 When opening a PR, check exactly one box under **Change type** in the [PR template](.github/pull_request_template.md). Choose the main purpose of the change. For example, use `bug` for a fix that includes a regression test and `type: testing` for a test-only change. If you omitted the checklist, copy it back into the PR description and edit the selection. No new commit is needed.
 
-The **Issue and PR labels** workflow applies your choice, even for forks. Editing the checklist replaces the previous change type. It also suggests areas and platforms from changed paths. Maintainers manage release overrides, priority and difficulty separately.
+To merge without publishing a desktop version, check **Skip release** under **Release** before merging. Keep exactly one change type selected. For example, choose `performance` for a speed or resource improvement, or `type: testing` for test coverage. Either can be combined with **Skip release**. The release planner reads this choice directly from the merged PR. See [automatic desktop releases](docs/app-updates.md#automatic-desktop-releases).
+
+The **Issue and PR labels** workflow applies your choice, even for forks. A read-only **PR metadata** run signals the label and triage workflows on the default branch. They check the open PR’s source repository, branch and commit against GitHub before acting. Editing the checklist replaces the previous change type. It also suggests areas and platforms from changed paths. Maintainers manage release overrides, priority and difficulty separately.
 
 Bug reports and feature requests receive their template labels. Unclassified issues receive `needs-triage`. Title hints can add relevant area and platform labels. Maintainers can rerun **Actions → Issue and PR labels → Run workflow** on `main` to create missing labels without overwriting existing colors or descriptions.
 

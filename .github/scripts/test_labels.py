@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import call, patch
 
 import labels
+from pr_event import current_pr
 
 
 TEMPLATE = (Path(__file__).resolve().parents[1] / "pull_request_template.md").read_text()
@@ -13,9 +14,22 @@ def choose(name):
 
 
 class LabelTests(unittest.TestCase):
+    def test_metadata_requires_matching_open_pr(self):
+        run = dict(event="pull_request", conclusion="success", path=".github/workflows/pr-metadata.yml",
+                   display_title="PR 260 edited", head_repository={"id": 42}, head_branch="work", head_sha="abc")
+        pr = dict(number=260, state="open", head=dict(repo={"id": 42}, ref="work", sha="abc"))
+        self.assertEqual(current_pr(run, lambda n: pr), {"pull_request": pr, "action": "edited"})
+        for change in (dict(head_sha="old"), dict(head_branch="other"), dict(head_repository={"id": 9}),
+                       dict(display_title="PR 1 opened"), dict(display_title="PR 260; echo"), dict(event="push"),
+                       dict(conclusion="failure"), dict(path="other.yml")):
+            self.assertIsNone(current_pr(run | change, lambda n: pr))
+        self.assertIsNone(current_pr(run, lambda n: pr | {"state": "closed"}))
+
     def test_template_choices(self):
         self.assertIsNone(labels.pr_type(TEMPLATE))
         for name in labels.TYPES:
+            both = choose(name).replace("[ ] `skip-release`", "[x] `skip-release`")
+            self.assertEqual(labels.pr_type(both), name)
             self.assertEqual(labels.pr_type(choose(name).replace("\n", "\r\n")), name)
         self.assertIsNone(labels.pr_type(TEMPLATE.replace("[ ]", "[X]")))
 

@@ -156,6 +156,12 @@ def risks(files, labels, truncated=False):
 
 def event():
     payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    if "workflow_run" in payload:
+        from pr_event import current_pr
+        payload = current_pr(payload["workflow_run"], lambda n: api(f"repos/{REPO}/pulls/{n}"))
+        if (not payload or payload["pull_request"]["base"]["ref"] != "main"
+                or payload["action"] in {"labeled", "unlabeled"}):
+            return
     is_pr = "pull_request" in payload
     item = payload["pull_request" if is_pr else "issue"]
     number = int(item["number"])

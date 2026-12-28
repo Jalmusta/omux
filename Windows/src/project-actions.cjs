@@ -75,3 +75,41 @@ module.exports.issues = async (folder,state,page) => {
     }))};
   } catch { throw Error('Check the repository and GitHub CLI sign-in, then refresh.'); }
 };
+
+module.exports.workspaceMenu = ({pinned,up,down,number}) => [
+  {id:'pin',label:pinned ? 'Unpin Workspace' : 'Pin Workspace'},
+  {type:'separator'},
+  {id:'rename',label:'Rename Workspace…'},
+  {id:'details',label:'Edit Workspace Details…'},
+  {id:'build',label:'Build Status and Log…'},
+  {id:'pr',label:'Pull Request Status…'},
+  {id:'open',label:Number.isSafeInteger(number) ? 'Open PR #'+number : 'Open PR'},
+  {type:'separator'},
+  {id:'up',label:'Move Up',enabled:!!up},
+  {id:'down',label:'Move Down',enabled:!!down}
+];
+
+module.exports.activity = async (folder,kind,run = require('node:util').promisify(require('node:child_process').execFile)) => {
+  if (!folder || !['pr','build'].includes(kind)) throw Error('Choose a Git repository first.');
+  const options = {cwd:folder,timeout:15000,windowsHide:true,maxBuffer:1024*1024,
+    env:{...process.env,GH_PROMPT_DISABLED:'1',GH_HOST:'github.com'}};
+  const build = kind === 'build';
+  try {
+    const branch = (await run('git',['branch','--show-current'],options)).stdout.trim();
+    if (!branch) throw Error();
+    const args = build
+      ? ['run','list','--branch='+branch,'--limit=30','--json','name,displayTitle,status,conclusion,url']
+      : ['pr','view','--json','number,title,state,reviewDecision,statusCheckRollup,url'];
+    const result = JSON.parse((await run('gh',args,options)).stdout);
+    const row = build ? (result.find(item=>/\bbuild\b/i.test(item.name)) ?? result[0]) : result;
+    const path = build ? 'actions/runs/\\d+' : 'pull/'+row.number;
+    if ((!build && !Number.isSafeInteger(row.number)) ||
+        !new RegExp('^https://github\\.com/[\\w.-]+/[\\w.-]+/'+path+'$').test(row.url)) throw Error();
+    const lines = build ? [row.name,row.displayTitle,row.conclusion || row.status]
+      : ['#'+row.number+' '+row.title,row.state,row.reviewDecision,
+         ...(row.statusCheckRollup || []).map(c => (c.name || c.context)+' · '+(c.conclusion || c.status || c.state))];
+    return {branch,number:row.number,url:row.url,text:[branch,...lines].filter(Boolean).join('\n')};
+  } catch {
+    throw Error('No '+(build?'workflow run':'pull request')+' available for this branch. Check the repository and GitHub CLI sign-in.');
+  }
+};

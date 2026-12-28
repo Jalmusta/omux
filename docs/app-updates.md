@@ -11,11 +11,19 @@ Older builds without a compatible updater need one manual installation from the 
 
 A push to `main` can publish only when GitHub identifies a merged PR with that exact commit as its merge result. Direct pushes, documentation-only PRs (files under `docs/` or Markdown and reStructuredText files), and commits already included in a stable version tag are skipped. Protect `main` with required reviews and restrict changes to the release workflows and scripts.
 
-Apply labels before merging. The first matching rule wins.
+Choose exactly one **Change type** in the PR description. To run the checks and merge without creating a version, tag, installer or release, also check **Skip release** under **Release**. The planner reads the PR description when the main workflow runs. Leave the selection in place for reruns. For older PRs, add this section before merging.
 
-| Label | Action |
+```markdown
+## Release
+
+- [x] `skip-release` Skip release
+```
+
+This option takes precedence over every version bump. Any editor of the PR description can change it, so reviewers should check it before merging. Maintainers can also apply the `skip-release` label independently. To publish normally, leave the box unchecked and remove that label. Manual version tags still create drafts. The first matching rule wins.
+
+| Selection or label | Action |
 | --- | --- |
-| `skip-release` | Skip publication |
+| Checked **Skip release** or `skip-release` label | Skip publication |
 | `breaking-change` | Increment major |
 | `feature` or `enhancement` | Increment minor |
 | `fix`, `bug`, or any other change | Increment patch |

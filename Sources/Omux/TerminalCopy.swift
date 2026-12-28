@@ -67,13 +67,14 @@ struct TerminalCopy {
     private func separator(after line: Substring, before next: Substring, gap: Int, indent: Int,
                            continuesToken: Bool, style: Style) -> String {
         guard interactive || style == .singleLine, !line.isEmpty, !next.isEmpty else { return "\n" }
+        let token = line.lastIndex(of: " ").map { line[line.index(after: $0)...] } ?? line
         if style == .normal {
             let keyword = next.prefix { !$0.isWhitespace && $0 != ";" }
-            if ["then", "elif", "else", "fi", "do", "done", "esac", "if", "for", "while", "until", "case"].contains(keyword) {
+            let pathSegment = token.hasSuffix("/") && keyword == next
+            if !pathSegment, ["then", "elif", "else", "fi", "do", "done", "esac", "if", "for", "while", "until", "case"].contains(keyword) {
                 return "\n"
             }
         }
-        let token = line.lastIndex(of: " ").map { line[line.index(after: $0)...] } ?? line
         let link = token.hasPrefix("https://") || token.hasPrefix("http://")
         let path = token.hasPrefix("/") || token.hasPrefix("~/") || token.hasPrefix("./")
         // Agents hard-wrap long tokens and paint a fresh left gutter on each row.

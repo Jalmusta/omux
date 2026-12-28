@@ -75,6 +75,9 @@ import Testing
     }
     let marks = "/tmp/" + String(repeating: "a\u{301}", count: 7) + "\n  file"
     #expect(copy(marks) == marks)
+    #expect(copy("https://example.com/\n  if") == "https://example.com/if")
+    let shell = "cd /some/long/path/\nif test -f README"
+    #expect(copy(shell) == shell)
     let block = "if test -f README\nthen\n  echo ok\nfi"
     #expect(copy(block) == block)
     #expect(copy(block, .singleLine) == "if test -f README then echo ok fi")

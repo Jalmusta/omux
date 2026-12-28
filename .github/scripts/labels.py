@@ -169,8 +169,8 @@ def status(sha, state, description):
         context=CONTEXT, state=state, description=description, target_url=url))
 
 
-def label_pr(number):
-    pr = api(f"pulls/{number}")
+def label_pr(number, pr=None):
+    pr = pr or api(f"pulls/{number}")
     if pr["state"] != "open":
         return
     sha = pr["head"]["sha"]
@@ -212,8 +212,12 @@ def main():
         current = names(issue["labels"])
         wanted = issue_labels(issue["title"], issue["body"] or "", current)
         apply(number, current, wanted, {"needs-triage"} - wanted)
-    elif event == "pull_request_target":
-        label_pr(int(payload["number"]))
+    elif event == "workflow_run":
+        from pr_event import current_pr
+        verified = current_pr(payload["workflow_run"], lambda n: api(f"pulls/{n}"))
+        if verified:
+            pr = verified["pull_request"]
+            label_pr(pr["number"], pr)
 
 
 if __name__ == "__main__":
