@@ -43,12 +43,14 @@ Run [Omnix CLI](https://omnix-cli.site) in an Omux shell and optionally link it 
 
 ## Quick installation
 
+[Latest published desktop release](https://github.com/Omnix-hq/omux/releases/latest) · [Get the Android app on GitHub][omnix-mobile-latest]
+
 Choose your package from [Omux releases](https://github.com/Omnix-hq/omux/releases). Compare its SHA-256 checksum with the matching entry in the same release’s `SHA256SUMS.txt` before installing.
 
 | Desktop | Package | Open your first project |
 | --- | --- | --- |
 | macOS 14+ · Apple Silicon | `omux-macos-arm64.zip` | Unzip, move **omux.app** to Applications, launch it and press **⌘O**. |
-| [Windows 11 x64](Windows/README.md#download-and-install) | `omux-windows-x64-<version>-setup.exe` | Run the per-user installer, open **Omux** from Start and click the folder icon. The preview installer is unsigned. |
+| [Windows 11 x64](Windows/README.md#download-and-install) | `omux-windows-x64-<version>-setup.exe` | Run the per-user installer, open **Omux** from Start and click the folder icon. Check the publisher and checksum before installation. Older previews are unsigned. |
 | [Linux x64](Windows/README.md#linux-x64) · glibc, GTK 3, NSS | `omux-linux-x64-<version>.run` | As your regular user, run `sh` followed by the downloaded filename. Open **Omux** from Applications and click the folder icon. |
 
 Choose a project folder. Press **⌘D** on Mac or **Ctrl+Shift+D** on Windows and Linux to open a second shell beside the first.
@@ -341,7 +343,7 @@ flowchart LR
 | [Security regressions](.github/workflows/security-regressions.yml) | Pull requests, pushes to `main`, or manual run | Account-isolation SQL tests and offline push delivery tests |
 | [Dependency review](.github/workflows/dependency-review.yml) | Pull requests | Blocks new dependencies with moderate or higher known vulnerabilities |
 | [CodeQL](.github/workflows/codeql.yml) | Pull requests to `main`, pushes to `main`, weekly, or manual run | Swift, Java/Kotlin, and JavaScript/TypeScript code scanning |
-| [Desktop releases](.github/workflows/release.yml) | Eligible PR merged into `main` or manual version tag | Automatic releases include an ad hoc Mac ZIP, unsigned Windows installer, signed Linux installer, signed update feeds and checksums. Manual tags create drafts. See [release labels and signing](docs/app-updates.md#automatic-desktop-releases). |
+| [Desktop releases](.github/workflows/release.yml) | Eligible PR merged into `main` or manual version tag | Check **Skip release** in the PR to merge without publishing. Automatic releases include an ad hoc Mac ZIP, Authenticode-signed Windows installer, signed Linux installer, signed update feeds and checksums. Manual tags create drafts. See [release labels and signing](docs/app-updates.md#automatic-desktop-releases). |
 
 For a local iPhone build, follow the [manual simulator build instructions](Mobile/README.md#simulator-build).
 

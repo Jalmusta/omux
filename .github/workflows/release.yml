@@ -271,12 +271,88 @@ jobs:
             LICENSE
           if-no-files-found: error
 
-  windows:
+  windows-preview:
     needs: plan
     if: needs.plan.outputs.version != ''
     with:
       release_version: ${{ needs.plan.outputs.version }}
     uses: ./.github/workflows/windows-package.yml
+
+  windows:
+    name: Sign tested Windows installer
+    needs: [plan, windows-preview]
+    if: >-
+      github.repository == 'Omnix-hq/omux' && github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: windows-2025
+    environment: windows-signing
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      EXPECTED_PUBLISHER: ${{ vars.WINDOWS_PUBLISHER_SUBJECT }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout: Windows/scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.windows-preview.outputs.artifact-id }}
+          merge-multiple: true
+          path: candidate
+      - name: Check signing configuration and tested installer
+        id: candidate
+        env:
+          CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          ENDPOINT: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+        run: |
+          foreach ($key in 'CLIENT_ID','TENANT_ID','SUBSCRIPTION_ID','ENDPOINT','ACCOUNT','PROFILE','EXPECTED_PUBLISHER') {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($key))) {
+              throw "Missing $key in windows-signing. See docs/app-updates.md."
+            }
+          }
+          if ($env:ENDPOINT -notmatch '^https://[a-z0-9-]+[.]codesigning[.]azure[.]net/?$') {
+            throw 'Expected a regional Microsoft Artifact Signing endpoint.'
+          }
+          $file = ./Windows/scripts/check-signing.ps1 -Phase Input
+          "file=$file" >> $env:GITHUB_OUTPUT
+      - name: Authenticate with Azure using GitHub OIDC
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign and timestamp the installer
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ steps.candidate.outputs.file }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Verify publisher and timestamp, then refresh checksums
+        run: ./Windows/scripts/check-signing.ps1 -Phase Signed
+      - id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: omux-windows-signed-${{ needs.plan.outputs.version }}-${{ github.run_attempt }}
+          path: |
+            candidate/omux-windows-x64-${{ needs.plan.outputs.version }}-setup.exe
+            candidate/SHA256SUMS.txt
+            candidate/windows-verification.json
+          if-no-files-found: error
+          compression-level: 0
 
   publish:
     name: Publish tested merges or draft manual tags
@@ -313,8 +389,11 @@ jobs:
           (
             cd windows
             sha256sum --check --strict SHA256SUMS.txt
-            jq -e --arg commit "$GITHUB_SHA" --arg installer "$windows_installer" '
+            hash=$(sha256sum "$windows_installer" | cut -d' ' -f1)
+            jq -e --arg hash "$hash" --arg commit "$GITHUB_SHA" --arg installer "$windows_installer" '
               .commit == $commit and .installer == $installer
+              and .signing == "Valid" and .timestamped == true and (.publisher | length > 0)
+              and (.sha256 | ascii_downcase) == $hash
               and .architecture == "x64" and .installed and .localWebPreview
               and .restored and .uninstalled and .preservedWorkspace
             ' windows-verification.json > /dev/null
@@ -360,7 +439,7 @@ jobs:
 
           ## Windows
 
-          Download \`$windows_installer\` for Windows 11 x64 and verify it against \`SHA256SUMS.txt\`. This installer is unsigned and installs for the current user.
+          Download \`$windows_installer\` for Windows 11 x64 and verify it against \`SHA256SUMS.txt\`. This installer is signed with Microsoft Artifact Signing and installs for the current user. SmartScreen can still warn for new releases.
 
           If you installed an earlier Windows preview, quit Omux and uninstall it in Windows Settings before installing this build. Uninstall preserves your workspace data.
 

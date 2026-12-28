@@ -14,9 +14,10 @@ older preview, uninstall the current app first and then run the older setup.
 
 1. Open [Omux releases](https://github.com/Omnix-hq/omux/releases) and download the Windows x64 setup executable and `SHA256SUMS.txt` from the same release. For a development build, sign in to GitHub, open a passing [Build and test run](https://github.com/Omnix-hq/omux/actions/workflows/build.yml?query=branch%3Amain), and extract its **omux-windows-x64-preview-…** artifact.
 2. Verify the installer with `Get-FileHash .\omux-windows-x64-*-setup.exe -Algorithm SHA256` and compare the result with the matching line in `SHA256SUMS.txt`.
-3. Run the versioned setup executable and open **Omux** from the Start menu.
+3. For signed releases, run `Get-AuthenticodeSignature .\omux-windows-x64-*-setup.exe | Format-List Status,SignerCertificate,TimeStamperCertificate`. Check that the status is `Valid`, the publisher matches the expected Omux publisher, and a timestamp certificate is present. The release's `windows-verification.json` records the signer subject. Stop if any check fails.
+4. Run the verified setup executable and open **Omux** from the Start menu.
 
-The preview installer is unsigned. It installs for the current user and includes
+Development artifacts and older previews may be unsigned. New signed builds can still trigger SmartScreen while reputation develops. The installer runs for the current user and includes
 Electron and the Windows terminal runtime. Node.js and administrator access are
 only relevant to development tooling and are unnecessary for the installed app.
 Use **Settings → Apps → Installed apps → Omux Windows Preview → Uninstall** to
@@ -40,9 +41,17 @@ installation path and rerun setup. Workspace data stays under
 
 Use the top-left sidebar icon to hide or show **Windows**. The plus creates a new terminal and the folder beside it adds a project. The phone, account and open-folder icons are on the right. Hover over an icon for its action or over a workspace for its full path.
 
+Right-click a workspace to pin, rename or move it within its pinned or unpinned group. **Edit Workspace Details** saves a description and group, visible when you hover over the row. You can also override terminal font size and scrollback for the workspace. Choose the default settings to inherit them again. These actions work without switching terminals.
+
+For GitHub repositories, install GitHub CLI and sign in with `gh auth login`. **Pull Request Status** shows the current branch’s PR, checks and review status. **Open PR** opens it in your browser. **Build Status and Log** looks for the latest workflow with “build” in its name among the branch’s 30 most recent GitHub Actions runs. If none matches, it shows the newest run. Open the log to inspect its jobs.
+
 Use the pin to keep a workspace at the top across restarts. The arrows in the header revisit workspaces. Double-click the selected workspace to rename it. The terminal strip contains the shell picker, new terminal, web preview and split controls. The bottom bar shows updates, the active path, Git branch when available, received files and pane count.
 
 ## Agent preview on Windows and Linux
+
+The sidebar shows up to two different coding agent logos, with the focused agent first. Hover over a workspace for the full list. A number beside the name counts its terminal panes when more than one is open. Other recognized AI tools use a terminal with a spark. Windows checks local shell child processes and Linux checks the foreground job. In WSL and remote shells, detection relies on Codex status messages.
+
+Select terminal text and press **Ctrl+C** to remove trailing padding and join likely wrapped links, paths and prose in interactive output. With no selection, **Ctrl+C** still interrupts the terminal program. For precise control, press **Ctrl+Shift+P** and choose **Copy terminal selection verbatim** or **Copy terminal selection as one line**.
 
 Open **Omnix** in the sidebar after signing in. Select a workspace or subspace, then Tasks, Decisions or Initiatives. Filter by title or use **Assigned to me** for tasks. Open the title in your browser or choose **Workspace…** on a task to select a folder. Use **Copy linked work URL** in the command palette to retrieve the link later.
 

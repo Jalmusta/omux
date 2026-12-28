@@ -1,4 +1,5 @@
 import AppKit
+import OmuxSessions
 import SwiftUI
 
 @main
@@ -143,8 +144,15 @@ private struct WorkspaceWindowContent: View {
     var body: some View {
         let model = windows.model(for: id)
         let showWindow = openWindow
+        // A browser callback belongs to the running sign-in, never a new workspace.
+        let callbacks: Set<String> = ["\(BrowserSignInAttempt.scheme)://auth/callback/",
+                                      "\(BrowserSignInAttempt.scheme)://local-session/approve/"]
         WorkspaceView(model: model, windows: windows, windowID: id, updates: updates)
             .frame(minWidth: 720, minHeight: 460)
+            .handlesExternalEvents(preferring: model.showsAccount ? callbacks : [], allowing: callbacks)
+            .onOpenURL { url in
+                Task { await windows.services.account.handleCallback(url) }
+            }
             .background(WorkspaceWindowProbe { window in windows.register(window, as: id) })
             .onAppear {
                 windows.workspaceAppeared(id)
@@ -225,6 +233,16 @@ private struct WorkspaceCommands: Commands {
                 .disabled(model.activeTerminal == nil || model.active.tmuxMirror != nil)
             Button("Close Workspace") { model.closeWorkspace(model.active) }
                 .disabled(model.workspaces.count == 1)
+        }
+        CommandGroup(after: .pasteboard) {
+            Button("Copy Terminal Selection as One Line") {
+                copySurface?.copySelection(to: .general, style: .singleLine)
+            }
+            .disabled(copySurface == nil)
+            Button("Copy Terminal Selection Verbatim") {
+                copySurface?.copySelection(to: .general, style: .verbatim)
+            }
+            .disabled(copySurface == nil)
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save") {
@@ -369,6 +387,12 @@ private struct WorkspaceCommands: Commands {
         }
     }
 
+    private var copySurface: ShellView? {
+        if let mirror = model.active.tmuxMirror { return mirror.selectedSurface }
+        guard let terminal = model.activeTerminal, terminal.hasSelection else { return nil }
+        return terminal.view
+    }
+
     private var canSave: Bool {
         guard model.active.tmuxMirror == nil else { return false }
         if case .file(let document) = model.active.focusedPane.active.content { return document.hasEdits }
@@ -501,13 +525,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         revealHints?.cancel()
         chordPrefix = nil
         model?.showsShortcutHints = false
-    }
-
-    func application(_ application: NSApplication, open urls: [URL]) {
-        guard let model else { return }
-        Task {
-            for url in urls { await model.account.handleCallback(url) }
-        }
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

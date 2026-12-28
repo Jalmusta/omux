@@ -22,6 +22,7 @@ let package = Package(
             name: "Omux",
             dependencies: ["OmuxSessions", .product(name: "SwiftTerm", package: "SwiftTerm"),
                            .product(name: "Sparkle", package: "Sparkle", condition: .when(platforms: [.macOS]))],
+            resources: [.copy("AgentIcons")],
             swiftSettings: [.defaultIsolation(MainActor.self)],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]
         ),

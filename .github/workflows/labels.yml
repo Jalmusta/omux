@@ -5,25 +5,93 @@ on:
     branches: [main]
     paths:
       - .github/workflows/labels.yml
+      - scripts/pr_markdown.py
+      - .github/scripts/pr_event.py
       - .github/scripts/labels.py
       - .github/scripts/test_labels.py
       - .github/pull_request_template.md
+  schedule:
+    - cron: '17,47 * * * *'
   workflow_dispatch:
+    inputs:
+      pr:
+        description: Refresh one open PR by number (leave empty to sync the label catalog)
+        type: string
+        required: false
   issues:
     types: [opened, reopened, edited, labeled]
-  pull_request_target:
-    types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled]
+  workflow_run:
+    workflows: [PR metadata]
+    types: [completed]
 
 permissions: {}
 
-concurrency:
-  group: labels-${{ github.event.pull_request.number || github.event.issue.number || 'catalog' }}
-  cancel-in-progress: false
-
 jobs:
+  resolve:
+    if: github.event_name == 'workflow_run' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    outputs:
+      numbers: ${{ steps.resolve.outputs.numbers }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/
+            /scripts/pr_markdown.py
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/pr_event.py
+
+  refresh:
+    needs: resolve
+    if: needs.resolve.outputs.numbers != '[]' && needs.resolve.outputs.numbers != ''
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        pr: ${{ fromJSON(needs.resolve.outputs.numbers) }}
+    concurrency:
+      group: labels-pr-${{ matrix.pr }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      statuses: write
+    steps:
+      # Only load the trusted default branch, never code or artifacts from the PR.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/scripts/
+            /scripts/pr_markdown.py
+      - name: Refresh labels and review signals from the live PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ matrix.pr }}
+          WELCOME: ${{ vars.WELCOME_FIRST_PRS != 'false' }}
+        run: python3 -B .github/scripts/pr_event.py refresh
+
   apply:
     name: Apply repository labels
-    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' || github.event_name == 'issues' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.pr == '')
+    concurrency:
+      group: labels-${{ github.event.issue.number || 'catalog' }}
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -39,6 +107,8 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /scripts/pr_markdown.py
+            /.github/scripts/pr_event.py
             /.github/scripts/labels.py
             /.github/scripts/test_labels.py
             /.github/pull_request_template.md

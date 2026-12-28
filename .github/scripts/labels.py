@@ -5,8 +5,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+from pr_markdown import visible_lines
 
 CONTEXT = "PR change type"
 TYPES = {
@@ -78,18 +83,18 @@ def issue_labels(title, body, existing):
 
 
 def pr_type(body):
-    # Only parse the template section. Free text cannot request other labels.
-    visible = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
-    visible = re.sub(r"(?ms)^[ \t]*(```|~~~).*?^\s*\1[ \t]*\r?$", "", visible)
-    sections = re.split(r"(?im)^##[ \t]+change type[ \t]*\r?$", visible)
-    if len(sections) != 2:
+    # Ignore examples and comments before looking for the change-type checklist.
+    visible = "\n".join(visible_lines(body))
+    sections = re.split(r"(?im)^[ \t]*##[ \t]+change type[ \t]*\r?$", visible)
+    if len(sections) > 2:
         return None
-    section = re.split(r"(?m)^#{1,6}\s+", sections[1], maxsplit=1)[0]
-    checked = re.findall(r"(?im)^\s*[-*] \[x\][ \t]+([^\r\n]+)", section)
-    if len(checked) != 1:
+    # Some PRs paste the template starting at its first checkbox, without the heading.
+    if len(sections) == 1 and not re.match(r"\s*[-*+]\s+\[[ xX]\]\s+`", visible):
         return None
-    match = re.fullmatch(r"`([^`]+)`(?:[ \t]+.*)?", checked[0])
-    return match[1] if match and match[1] in TYPES else None
+    section = re.split(r"(?m)^[ \t]*#{1,6}[ \t]+", sections[-1], maxsplit=1)[0]
+    checked = re.findall(r"(?m)^[ \t]*[-*+][ \t]+\[[xX]\][ \t]+`([^`\r\n]+)`(?=[ \t]|\r?$)", section)
+    choices = [name for name in checked if name in TYPES]
+    return choices[0] if len(choices) == 1 else None
 
 
 def file_labels(files):
@@ -169,8 +174,8 @@ def status(sha, state, description):
         context=CONTEXT, state=state, description=description, target_url=url))
 
 
-def label_pr(number):
-    pr = api(f"pulls/{number}")
+def label_pr(number, pr=None):
+    pr = pr or api(f"pulls/{number}")
     if pr["state"] != "open":
         return
     sha = pr["head"]["sha"]
@@ -212,8 +217,6 @@ def main():
         current = names(issue["labels"])
         wanted = issue_labels(issue["title"], issue["body"] or "", current)
         apply(number, current, wanted, {"needs-triage"} - wanted)
-    elif event == "pull_request_target":
-        label_pr(int(payload["number"]))
 
 
 if __name__ == "__main__":

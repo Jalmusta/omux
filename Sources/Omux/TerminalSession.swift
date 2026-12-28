@@ -128,17 +128,28 @@ final class ShellView: LocalProcessTerminalView {
     private(set) var applyingReplay = false
     private var pendingTerminalClick: NSEvent?
     private var selectsLocalText = false
-    private var selectionAtRelease: String?
+    private var selectionAtRelease: TerminalCopy?
     private var repaintSelection: RepaintSelection?
 
     override func copy(_ sender: Any) {
         copySelection(to: .general)
     }
 
-    var selectedCommand: String? { selection.active ? (selectionAtRelease ?? getSelection()) : nil }
+    var selectedCommand: String? { selection.active ? (selectionAtRelease?.original ?? getSelection()) : nil }
 
-    func copySelection(to clipboard: NSPasteboard) {
-        guard let text = selectedCommand, !text.isEmpty else { return }
+    private func captureSelection() -> TerminalCopy? {
+        guard let text = getSelection() else { return nil }
+        let a = selection.start, b = selection.end
+        let (start, end) = (a.row, a.col) <= (b.row, b.col) ? (a, b) : (b, a)
+        let terminal = getTerminal()
+        return TerminalCopy(original: text, columns: terminal.cols, startColumn: start.col,
+                            endsAtNextRow: start.row != end.row && end.col == 0,
+                            interactive: codexActive || terminal.isCurrentBufferAlternate || terminal.mouseMode != .off)
+    }
+
+    func copySelection(to clipboard: NSPasteboard, style: TerminalCopy.Style = .normal) {
+        guard selection.active, let text = (selectionAtRelease ?? captureSelection())?.text(style),
+              !text.isEmpty else { return }
         clipboard.clearContents()
         clipboard.setString(text, forType: .string)
     }
@@ -268,7 +279,7 @@ final class ShellView: LocalProcessTerminalView {
             let anchor = repaintSelection
             withLocalSelection { super.dataReceived(slice: slice) }
             if let anchor, !terminal.synchronizedOutputActive {
-                updateSelection(anchor, snapshot: snapshot, in: terminal)
+                updateSelection(anchor, snapshot: snapshot?.original, in: terminal)
             }
             if selection.active {
                 selectionAtRelease = snapshot
@@ -343,7 +354,7 @@ final class ShellView: LocalProcessTerminalView {
 
     override func mouseUp(with event: NSEvent) {
         defer {
-            if selection.active { selectionAtRelease = getSelection() }
+            if selection.active { selectionAtRelease = captureSelection() }
         }
         if let down = pendingTerminalClick {
             pendingTerminalClick = nil
@@ -390,6 +401,15 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private(set) var hasSelection = false
     private var agentPermissionPending = false
     private var lastHookSession: String?
+    private var reportedAgent: SidebarAgent?
+    private var foregroundAgent: SidebarAgent?
+
+    var sidebarAgent: SidebarAgent? {
+        guard isRunning else { return nil }
+        if case .agent(let provider, _) = connection { return SidebarAgent(provider) }
+        return reportedAgent ?? foregroundAgent
+    }
+
     private var codexAction: CodexActionKind?
     private var codexProgramActivity: TerminalActivity?
     private var codexProgramAction: CodexActionKind?
@@ -402,6 +422,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private let startsWithCommand: Bool
     private var closed = false
     private var directoryRefreshScheduled = false
+    private var discoveryRetries = 0
     private var columns = 80
     private var rows = 24
     private var scrollback = 500 // SwiftTerm’s initial buffer capacity
@@ -437,6 +458,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             if self?.hasSelection != selected { self?.hasSelection = selected }
         }
         view.onSubmit = { [weak self] in
+            self?.scheduleDirectoryRefresh(discover: true)
             guard let self, self.activity == .blocked, self.codexAction == nil else { return }
             self.reportActivity(.working)
         }
@@ -475,6 +497,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
                               currentDirectory: directory.path)
         }
         isRunning = view.process.running
+        if isRunning { scheduleDirectoryRefresh(discover: true) }
         if !isRunning { view.feed(text: "omux: \(self.connection?.unavailableMessage ?? "could not start \(shell)")\r\n") }
         hub.register(info, screen: { [weak self] in self?.screen() ?? [] }, appearance: { [weak self] in
             guard let self else { return nil }
@@ -623,6 +646,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
 
     func send(_ bytes: Data) {
         guard isRunning, !closed else { return }
+        if bytes.contains(13) || bytes.contains(10) { scheduleDirectoryRefresh(discover: true) }
         view.send(data: Array(bytes)[...])
         if activity == .blocked, codexAction == nil, !agentPermissionPending,
            bytes.contains(0x0D) || bytes.contains(0x0A) {
@@ -631,6 +655,13 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     }
 
     func reportAgentEvent(_ event: AgentHookEvent, directory: URL? = nil) {
+        if event.kind == .sessionEnd {
+            if event.sessionID == lastHookSession, reportedAgent == SidebarAgent(event.provider) {
+                reportedAgent = nil
+            }
+        } else {
+            reportedAgent = SidebarAgent(event.provider)
+        }
         if event.provider == .codex, connection?.sshEndpoint == nil {
             if event.kind == .sessionEnd || event.kind == .sessionStart {
                 footerDirectory = nil
@@ -649,6 +680,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         guard bytes.count <= 120, let payload = String(bytes: bytes, encoding: .utf8) else { return }
         let fields = payload.split(separator: ":")
         if fields == ["state=clear"] {
+            if reportedAgent == .codex { reportedAgent = nil }
             hookDirectory = nil
             footerDirectory = nil
             approvalDisplay = .inactive
@@ -676,6 +708,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             codexTitleRequiresAction = false
             approvalDisplay = .inactive
         }
+        if !view.applyingReplay { reportedAgent = .codex }
         codexProgramActivity = state
         view.codexActive = true
         codexProgramAction = action
@@ -804,16 +837,29 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         return directory
     }
 
+    private func refreshForegroundAgent() {
+        guard connection == nil, let pid = processID, let info = Self.processInfo(pid),
+              let foreground = pid_t(exactly: info.e_tpgid), foreground > 0,
+              let name = Self.processName(foreground) else { return }
+        // A killed agent may never emit SessionEnd. Drop its logo when the shell takes back the TTY.
+        if reportedAgent != nil, ["zsh", "bash", "fish", "sh", "nu", "tcsh"].contains(name) {
+            reportedAgent = nil
+        }
+        let agent = SidebarAgent.foreground(pid: foreground, name: name)
+        if foregroundAgent != agent { foregroundAgent = agent }
+    }
+
     // Without hooks the live Codex footer can be the only place showing the thread folder.
     // Only inspect the footer at the live edge, never commands, titles or scrollback.
     private func refreshCodexDirectory() {
         guard isRunning, connection?.sshEndpoint == nil, hookDirectory == nil else { return }
         // Some Codex builds do not send OSC 7501. Require their foreground process instead.
+        // Logo aliases and interpreter launchers are not evidence of a Codex thread.
         if !view.codexActive {
             guard let pid = processID, let info = Self.processInfo(pid),
                   let foreground = pid_t(exactly: info.e_tpgid), foreground > 0,
                   Self.processName(foreground) == "codex" else {
-                if footerDirectory != nil { footerDirectory = nil }
+                footerDirectory = nil
                 return
             }
         }
@@ -844,14 +890,23 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         return (path as NSString).expandingTildeInPath
     }
 
-    private func scheduleDirectoryRefresh() {
+    private func scheduleDirectoryRefresh(discover: Bool = false) {
+        // A launcher can hand off to a silent agent after the first foreground sample.
+        if discover && connection == nil { discoveryRetries = 12 }
         guard !directoryRefreshScheduled else { return }
         directoryRefreshScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
-            guard let self else { return }
+            guard let self, !self.closed else { return }
             self.directoryRefreshScheduled = false
             self.refreshDirectory()
+            self.refreshForegroundAgent()
             self.refreshCodexDirectory()
+            if self.isRunning, self.sidebarAgent == nil, self.discoveryRetries > 0 {
+                self.discoveryRetries -= 1
+                self.scheduleDirectoryRefresh()
+            } else {
+                self.discoveryRetries = 0
+            }
         }
     }
 

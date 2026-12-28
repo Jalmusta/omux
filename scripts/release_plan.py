@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from pr_markdown import visible_lines
+
 PACKAGE = Path("Windows/package.json")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 
@@ -23,6 +25,15 @@ def api_pages(endpoint):
 def merged_pr(pulls, sha):
     return next((pr for pr in pulls if pr["merged_at"] and pr["base"]["ref"] == "main"
                  and pr["merge_commit_sha"] == sha), None)
+
+
+def skip_requested(body):
+    visible = "\n".join(visible_lines(body))
+    for section in re.split(r"(?im)^##[ \t]+release[ \t]*\r?$", visible)[1:]:
+        section = re.split(r"(?m)^#{1,6}\s+", section, maxsplit=1)[0]
+        if re.search(r"(?im)^[ \t]*[-*] \[x\][ \t]+`skip-release`(?:[ \t]|\r?$)", section):
+            return True
+    return False
 
 
 def next_version(source, tags, labels, files):
@@ -49,6 +60,9 @@ def plan():
     pr = merged_pr(api_pages(f"commits/{sha}/pulls"), sha)
     if not pr:
         print("No merged PR for this main commit. Skipping release.")
+        return
+    if skip_requested(pr.get("body")):
+        print("Skip release selected in the merged PR.")
         return
     # --contains also excludes old workflow reruns after a newer release.
     if any(VERSION.fullmatch(t[1:]) for t in output("git", "tag", "--contains", sha, "-l", "v*").splitlines()):

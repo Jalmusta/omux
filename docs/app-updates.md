@@ -11,11 +11,19 @@ Older builds without a compatible updater need one manual installation from the 
 
 A push to `main` can publish only when GitHub identifies a merged PR with that exact commit as its merge result. Direct pushes, documentation-only PRs (files under `docs/` or Markdown and reStructuredText files), and commits already included in a stable version tag are skipped. Protect `main` with required reviews and restrict changes to the release workflows and scripts.
 
-Apply labels before merging. The first matching rule wins.
+Choose exactly one **Change type** in the PR description. To run the checks and merge without creating a version, tag, installer or release, also check **Skip release** under **Release**. The planner reads the PR description when the main workflow runs. Leave the selection in place for reruns. For older PRs, add this section before merging.
 
-| Label | Action |
+```markdown
+## Release
+
+- [x] `skip-release` Skip release
+```
+
+This option takes precedence over every version bump. Any editor of the PR description can change it, so reviewers should check it before merging. Maintainers can also apply the `skip-release` label independently. To publish normally, leave the box unchecked and remove that label. Manual version tags still create drafts. The first matching rule wins.
+
+| Selection or label | Action |
 | --- | --- |
-| `skip-release` | Skip publication |
+| Checked **Skip release** or `skip-release` label | Skip publication |
 | `breaking-change` | Increment major |
 | `feature` or `enhancement` | Increment minor |
 | `fix`, `bug`, or any other change | Increment patch |
@@ -26,9 +34,32 @@ If a run fails, inspect the failed step and any incomplete draft before retrying
 
 The [build workflow](../.github/workflows/build.yml) checks all platforms and pairing. The [release workflow](../.github/workflows/release.yml) checks that Security regressions and CodeQL passed for the same commit. It requires the existing Sparkle key pair, with `OMUX_UPDATE_PRIVATE_KEY` in Actions secrets and `OMUX_UPDATE_PUBLIC_KEY` in Actions variables. A missing key or an invalid signature stops publication.
 
-On automatic releases the Apple Silicon ZIP uses ad hoc signing and has no Developer ID or notarization. The Windows EXE has no Authenticode signature. Gatekeeper or SmartScreen may warn or block installation. Sparkle signatures and the signed desktop update manifest remain required. The Linux installer also has a detached Ed25519 signature in the adjacent `.run.sig` file. Use the trusted update public key and verify the base64 signature against the exact downloaded bytes.
+On automatic releases the Apple Silicon ZIP uses ad hoc signing and has no Developer ID or notarization. The Windows setup EXE requires a timestamped Authenticode signature. Gatekeeper or SmartScreen may warn or block installation. Sparkle signatures and the signed desktop update manifest remain required. The Linux installer also has a detached Ed25519 signature in the adjacent `.run.sig` file. Use the trusted update public key and verify the base64 signature against the exact downloaded bytes.
 
 [Get the Android app on GitHub](https://github.com/bibek200620/Omnix-App/releases/latest). Publication checks that the page opens and its release lists a nonempty production APK. Android packages stay in Omnix-App.
+
+## Windows release signing
+
+Configure this before merging the workflow. Missing configuration blocks the whole desktop release, including manual tag drafts. Local packages and PR previews stay unsigned. Signing applies to the downloadable NSIS setup EXE only. The existing desktop update signature remains separate.
+
+1. Complete Microsoft Artifact Signing identity validation and create a **Public Trust** certificate profile. Assign the release identity the [Artifact Signing Certificate Profile Signer role](https://learn.microsoft.com/azure/trusted-signing/tutorial-assign-roles) scoped to that profile.
+2. In GitHub, create the `windows-signing` environment in `Omnix-hq/omux`. Restrict deployments to protected `main` and protected release tags matching `v*.*.*`. Restrict who can create those tags and require a reviewer for signing if appropriate.
+3. Configure a [federated identity for Azure login](https://github.com/Azure/login#login-with-openid-connect-oidc-recommended) with issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`, and the exact GitHub environment subject. The classic subject is `repo:Omnix-hq/omux:environment:windows-signing`. Use the repository's actual subject if immutable IDs or custom claims are enabled. No client secret or private signing key belongs in GitHub.
+4. Set these **environment variables** under Settings → Environments → windows-signing.
+
+| Variable | Value |
+| --- | --- |
+| `AZURE_CLIENT_ID` | Federated application or managed identity client ID |
+| `AZURE_TENANT_ID` | Microsoft Entra tenant ID |
+| `AZURE_SUBSCRIPTION_ID` | Subscription containing the signing account |
+| `ARTIFACT_SIGNING_ENDPOINT` | Account's regional service endpoint, for example `https://eus.codesigning.azure.net/` |
+| `ARTIFACT_SIGNING_ACCOUNT` | Signing account name |
+| `ARTIFACT_SIGNING_PROFILE` | Public Trust certificate profile name |
+| `WINDOWS_PUBLISHER_SUBJECT` | Exact full `SignerCertificate.Subject` from a known-good profile signature, including punctuation and case |
+
+The release job checks the unsigned input against the installer test report, commit and checksum. A dedicated Windows runner uses [Microsoft Artifact Signing](https://github.com/Azure/artifact-signing-action) with SHA-256 and RFC 3161 timestamping. It never launches the installer. The report keeps the pre-signing digest in `testedUnsignedSha256`. The update feed, published checksums and report's `sha256` cover the signed bytes.
+
+Run `pwsh -NoProfile -File Windows/scripts/test-signing.ps1` for the offline checks. For first deployment, verify the signed artifact from a manual draft on a clean Windows 11 machine using the [Windows download checks](../Windows/README.md#download-and-install). Confirm the certificate subject independently against the profile. Signing identifies the publisher and does not guarantee immediate SmartScreen reputation.
 
 ## Manual macOS previews
 
@@ -73,7 +104,7 @@ On Linux test the installer as a normal desktop user, including a terminal, keyr
 
 ### Windows preview
 
-Confirm the draft includes the Windows x64 setup executable and that its SHA-256 matches the corresponding line in `SHA256SUMS.txt`. Test install, launch, workspace restore, and uninstall on a clean Windows 11 x64 machine using the [Windows verification guide](../Windows/README.md#verify-the-preview). The preview installer is unsigned. The signed update manifest authenticates in-app downloads separately from Windows publisher signing.
+Confirm the draft includes the Windows x64 setup executable and that its SHA-256 matches the corresponding line in `SHA256SUMS.txt`. Test install, launch, workspace restore, and uninstall on a clean Windows 11 x64 machine using the [Windows verification guide](../Windows/README.md#verify-the-preview). Verify the Authenticode publisher and timestamp before running the signed installer. The signed update manifest authenticates in-app downloads separately from Windows publisher signing.
 
 ## Mobile downloads
 

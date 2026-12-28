@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import call, patch
 
 import labels
+from pr_event import current_pr, refresh, targets
 
 
 TEMPLATE = (Path(__file__).resolve().parents[1] / "pull_request_template.md").read_text()
@@ -13,11 +14,62 @@ def choose(name):
 
 
 class LabelTests(unittest.TestCase):
+    def test_metadata_requires_matching_open_pr(self):
+        run = dict(event="pull_request", conclusion="success", path=".github/workflows/pr-metadata.yml",
+                   display_title="PR 260 edited", head_repository={"id": 42}, head_branch="work", head_sha="abc")
+        pr = dict(number=260, state="open", head=dict(repo={"id": 42}, ref="work", sha="abc"))
+        self.assertEqual(current_pr(run, lambda n: pr), {"pull_request": pr, "action": "edited"})
+        for change in (dict(head_sha="old"), dict(head_branch="other"), dict(head_repository={"id": 9}),
+                       dict(display_title="PR 1 opened"), dict(display_title="PR 260; echo"), dict(event="push"),
+                       dict(conclusion="failure"), dict(path="other.yml")):
+            self.assertIsNone(current_pr(run | change, lambda n: pr))
+        self.assertIsNone(current_pr(run, lambda n: pr | {"state": "closed"}))
+
+    def test_metadata_recovery_and_serialized_refresh(self):
+        pr = dict(number=260, head={"sha": "new"}, state="open", base={"ref": "main"},
+                  updated_at="2026-12-29T02:00:00Z", body=choose("performance"))
+        status = dict(context=labels.CONTEXT, created_at="2026-12-29T01:00:00Z")
+        def api(path):
+            return [pr] if path.startswith("pulls?") else [status]
+        self.assertEqual(targets("schedule", {}, api), [260])
+        status["created_at"] = pr["updated_at"]
+        self.assertEqual(targets("schedule", {}, api), [])
+        self.assertEqual(targets("workflow_dispatch", {"inputs": {"pr": "260"}}, api), [260])
+        with self.assertRaises(ValueError):
+            targets("workflow_dispatch", {"inputs": {"pr": "260,261"}}, api)
+        seen = []
+        refresh(260, lambda path: pr, lambda payload: seen.append(payload["action"]),
+                lambda n, live: seen.append((n, live["head"]["sha"], labels.pr_type(live["body"]))))
+        self.assertEqual(seen, ["reconcile", (260, "new", "performance")])
+
+    def test_long_fenced_examples_cannot_change_the_label(self):
+        for fence in ("````", "~~~~"):
+            example = fence + "md\n## Change type\n- [x] `bug`\n" + fence + fence[0]
+            self.assertEqual(labels.pr_type(example + "\n" + choose("performance")), "performance")
+
     def test_template_choices(self):
         self.assertIsNone(labels.pr_type(TEMPLATE))
         for name in labels.TYPES:
+            both = choose(name).replace("[ ] `skip-release`", "[x] `skip-release`")
+            self.assertEqual(labels.pr_type(both), name)
             self.assertEqual(labels.pr_type(choose(name).replace("\n", "\r\n")), name)
         self.assertIsNone(labels.pr_type(TEMPLATE.replace("[ ]", "[X]")))
+
+    def test_verification_is_independent_of_change_type(self):
+        tasks = """  - [x] macOS build passed
+  - [x] Four standalone sign-in tests passed
+  - [x] Isolated window routing test passed
+  - [x] Live Google account authentication"""
+        checklist = "- [x] `bug` Fix incorrect behavior\n- [ ] `enhancement` Add a feature\n"
+        for prefix in ("", "## Change type\n", "  ## Change type\n"):
+            for divider in ("", "## Changes\n  ## Verification\n"):
+                body = prefix + checklist + divider + tasks
+                self.assertEqual(labels.pr_type(body.replace("\n", "\r\n")), "bug")
+                self.assertEqual(labels.pr_type(body + "\n- [x] `skip-release` Skip release"), "bug")
+        self.assertEqual(labels.pr_type(checklist + "  ## Verification\n- [x] `performance` checked"), "bug")
+        self.assertIsNone(labels.pr_type("## Change type\n" + tasks))
+        self.assertIsNone(labels.pr_type(checklist.replace("[ ]", "[x]") + tasks))
+        self.assertIsNone(labels.pr_type("## Verification\n- [x] `bug`"))
 
     def test_reject_non_choices(self):
         for name in ("breaking-change", "skip-release", "priority: P1", "unrecognized"):
