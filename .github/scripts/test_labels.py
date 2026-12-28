@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import call, patch
 
 import labels
-from pr_event import current_pr
+from pr_event import current_pr, refresh, targets
 
 
 TEMPLATE = (Path(__file__).resolve().parents[1] / "pull_request_template.md").read_text()
@@ -24,6 +24,28 @@ class LabelTests(unittest.TestCase):
                        dict(conclusion="failure"), dict(path="other.yml")):
             self.assertIsNone(current_pr(run | change, lambda n: pr))
         self.assertIsNone(current_pr(run, lambda n: pr | {"state": "closed"}))
+
+    def test_metadata_recovery_and_serialized_refresh(self):
+        pr = dict(number=260, head={"sha": "new"}, state="open", base={"ref": "main"},
+                  updated_at="2026-12-29T02:00:00Z", body=choose("performance"))
+        status = dict(context=labels.CONTEXT, created_at="2026-12-29T01:00:00Z")
+        def api(path):
+            return [pr] if path.startswith("pulls?") else [status]
+        self.assertEqual(targets("schedule", {}, api), [260])
+        status["created_at"] = pr["updated_at"]
+        self.assertEqual(targets("schedule", {}, api), [])
+        self.assertEqual(targets("workflow_dispatch", {"inputs": {"pr": "260"}}, api), [260])
+        with self.assertRaises(ValueError):
+            targets("workflow_dispatch", {"inputs": {"pr": "260,261"}}, api)
+        seen = []
+        refresh(260, lambda path: pr, lambda payload: seen.append(payload["action"]),
+                lambda n, live: seen.append((n, live["head"]["sha"], labels.pr_type(live["body"]))))
+        self.assertEqual(seen, ["reconcile", (260, "new", "performance")])
+
+    def test_long_fenced_examples_cannot_change_the_label(self):
+        for fence in ("````", "~~~~"):
+            example = fence + "md\n## Change type\n- [x] `bug`\n" + fence + fence[0]
+            self.assertEqual(labels.pr_type(example + "\n" + choose("performance")), "performance")
 
     def test_template_choices(self):
         self.assertIsNone(labels.pr_type(TEMPLATE))

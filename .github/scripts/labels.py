@@ -5,8 +5,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import time
 from urllib.parse import quote
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+
+from pr_markdown import visible_lines
 
 CONTEXT = "PR change type"
 TYPES = {
@@ -79,8 +84,7 @@ def issue_labels(title, body, existing):
 
 def pr_type(body):
     # Ignore examples and comments before looking for the change-type checklist.
-    visible = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
-    visible = re.sub(r"(?ms)^[ \t]*(```|~~~).*?^\s*\1[ \t]*\r?$", "", visible)
+    visible = "\n".join(visible_lines(body))
     sections = re.split(r"(?im)^[ \t]*##[ \t]+change type[ \t]*\r?$", visible)
     if len(sections) > 2:
         return None
@@ -213,12 +217,6 @@ def main():
         current = names(issue["labels"])
         wanted = issue_labels(issue["title"], issue["body"] or "", current)
         apply(number, current, wanted, {"needs-triage"} - wanted)
-    elif event == "workflow_run":
-        from pr_event import current_pr
-        verified = current_pr(payload["workflow_run"], lambda n: api(f"pulls/{n}"))
-        if verified:
-            pr = verified["pull_request"]
-            label_pr(pr["number"], pr)
 
 
 if __name__ == "__main__":

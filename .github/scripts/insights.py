@@ -154,14 +154,9 @@ def risks(files, labels, truncated=False):
     return findings
 
 
-def event():
-    payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
-    if "workflow_run" in payload:
-        from pr_event import current_pr
-        payload = current_pr(payload["workflow_run"], lambda n: api(f"repos/{REPO}/pulls/{n}"))
-        if (not payload or payload["pull_request"]["base"]["ref"] != "main"
-                or payload["action"] in {"labeled", "unlabeled"}):
-            return
+def event(payload=None):
+    if payload is None:
+        payload = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     is_pr = "pull_request" in payload
     item = payload["pull_request" if is_pr else "issue"]
     number = int(item["number"])
@@ -215,13 +210,15 @@ def event():
     # Only GitHub-confirmed first PRs. No recurring comments, mentions or automatic closures.
     if (
         is_pr
-        and payload["action"] == "opened"
+        and payload["action"] in {"opened", "synchronize", "reconcile", "edited", "reopened", "ready_for_review"}
         and item.get("author_association") in {"FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"}
         and item["user"]["type"] == "User"
         and os.getenv("WELCOME", "true") == "true"
     ):
         url = f"{root}/issues/{number}/comments"
-        if not any(MARKER in (c.get("body") or "") for c in pages(url, limit=1)):
+        # Never post if the history exceeds our bounded duplicate check.
+        comments = list(pages(url, limit=2))
+        if len(comments) < 200 and not any(MARKER in (c.get("body") or "") for c in comments):
             api(
                 url,
                 {

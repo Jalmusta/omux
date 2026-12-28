@@ -95,13 +95,20 @@ module.exports.activity = async (folder,kind,run = require('node:util').promisif
     env:{...process.env,GH_PROMPT_DISABLED:'1',GH_HOST:'github.com'}};
   const build = kind === 'build';
   try {
-    const branch = (await run('git',['branch','--show-current'],options)).stdout.trim();
+    const currentBranch = async () => (await run('git',['branch','--show-current'],options)).stdout.trim();
+    const branch = await currentBranch();
     if (!branch) throw Error();
+    // Let gh resolve fork ownership. A local branch can track a differently named remote ref.
+    const upstream = build ? '' : (await run('git',['for-each-ref','--format=%(upstream:remoteref)',
+      'refs/heads/'+branch],options)).stdout.trim().replace(/^refs\/heads\//,'');
     const args = build
       ? ['run','list','--branch='+branch,'--limit=30','--json','name,displayTitle,status,conclusion,url']
-      : ['pr','view','--json','number,title,state,reviewDecision,statusCheckRollup,url'];
+      : ['pr','view','--json','number,title,state,reviewDecision,statusCheckRollup,url,headRefName'];
     const result = JSON.parse((await run('gh',args,options)).stdout);
     const row = build ? (result.find(item=>/\bbuild\b/i.test(item.name)) ?? result[0]) : result;
+    if (!build && (row.headRefName !== (upstream || branch) || await currentBranch() !== branch)) {
+      throw Error('Checkout changed during PR lookup.');
+    }
     const path = build ? 'actions/runs/\\d+' : 'pull/'+row.number;
     if ((!build && !Number.isSafeInteger(row.number)) ||
         !new RegExp('^https://github\\.com/[\\w.-]+/[\\w.-]+/'+path+'$').test(row.url)) throw Error();

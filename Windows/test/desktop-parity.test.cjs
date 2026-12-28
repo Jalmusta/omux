@@ -130,16 +130,50 @@ test('workspace status uses the selected checkout and restricts external links',
   const folder = path.resolve('.');
   const run = async (file,args,options) => {
     assert.equal(options.cwd,folder);
+    if (args[0] === 'for-each-ref') return {stdout:''};
     if (file === 'git') return {stdout:'feature/example\n'};
     assert.equal(file,'gh');
     if (args[0] === 'run') {
       assert.ok(args.includes('--branch=feature/example'));
       return {stdout:JSON.stringify([{name:'Build',conclusion:'success',url:'https://github.com/a/b/actions/runs/12'}])};
     }
-    return {stdout:JSON.stringify({number:260,state:'OPEN',url:'https://github.com/a/b/pull/260',
+    return {stdout:JSON.stringify({number:260,headRefName:'feature/example',state:'OPEN',url:'https://github.com/a/b/pull/260',
       statusCheckRollup:[{name:'Swift',conclusion:'SUCCESS'}]})};
   };
   assert.match((await activity(folder,'pr',run)).text,/Swift · SUCCESS/);
   assert.match((await activity(folder,'build',run)).text,/success/);
   await assert.rejects(activity(folder,'pr',async()=>({stdout:'{"number":2,"url":"file:///pull/2"}'})));
+});
+
+test('opening displayed activity never switches to a newer result or accepts arbitrary URLs', async () => {
+  const {activityHandlers} = require('../src/desktop-workspace.cjs');
+  const opened = [];
+  let calls = 0;
+  const handlers = activityHandlers(async () => ({url:'https://github.com/a/b/pull/'+(++calls)}),
+    url=>opened.push(url));
+  const first = await handlers['workspace:activity']('.','pr');
+  await handlers['workspace:activity']('.','pr');
+  assert.equal(first.url,undefined);
+  handlers['workspace:open-activity'](first.handle);
+  assert.deepEqual(opened,['https://github.com/a/b/pull/1']);
+  assert.equal(calls,2);
+  assert.throws(()=>handlers['workspace:open-activity']('https://example.org'));
+});
+
+test('PR lookup accepts a renamed fork branch but rejects a changed checkout or wrong PR head', async () => {
+  const {activity} = require('../src/project-actions.cjs');
+  function runner(after,headRefName) {
+    let read = false;
+    return async (file,args) => {
+      if (file === 'gh') {
+        read = true;
+        return {stdout:JSON.stringify({number:1,headRefName,url:'https://github.com/a/b/pull/1'})};
+      }
+      if (args[0] === 'for-each-ref') return {stdout:'refs/heads/fork-topic'};
+      return {stdout:read ? after : 'local'};
+    };
+  }
+  assert.equal((await activity('.','pr',runner('local','fork-topic'))).branch,'local');
+  await assert.rejects(activity('.','pr',runner('other','fork-topic')));
+  await assert.rejects(activity('.','pr',runner('local','other')));
 });

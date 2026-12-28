@@ -8,6 +8,16 @@ from release_plan import merged_pr, next_version, plan, skip_requested
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_release_examples_in_long_fences(self):
+        example = "## Release\n- [x] `skip-release`"
+        for marker in ("`", "~"):
+            start = marker * 4 + "markdown\n" + marker * 3 + "\n" + example
+            self.assertFalse(skip_requested(start))
+            self.assertFalse(skip_requested(start + "\n" + marker * 4))
+            self.assertFalse(skip_requested(start + "\n" + marker * 3 + "\n" + example))
+            self.assertFalse(skip_requested(start + "\n" + ("~" if marker == "`" else "`") * 5 + "\n" + example))
+            self.assertTrue(skip_requested(start + "\n  " + marker * 5 + "\n" + example))
+
     def test_release_checkbox(self):
         template = (Path(__file__).resolve().parents[1] / ".github/pull_request_template.md").read_text()
         self.assertFalse(skip_requested(template))

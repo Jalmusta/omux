@@ -52,7 +52,8 @@ function terminalSessions(owner, {
 } = {}) {
   const live = new Map();
   const pendingExits = new Set();
-  let timer, scanning = false;
+  let timer, scanDue, scanning = false, failures = 0;
+  const needsScan = entry => entry.retryAgent || entry.agent || entry.discoverUntil > Date.now();
   function discover(entry) {
     if (!inspect || entry.controller || !Number.isSafeInteger(entry.process?.pid)) return;
     entry.checkAgent = true;
@@ -61,7 +62,9 @@ function terminalSessions(owner, {
   }
   function scheduleScan(delay = 400) {
     if (scanning) return;
-    if (timer && delay !== 400) return;
+    const due = Date.now() + delay;
+    if (timer && scanDue <= due) return;
+    scanDue = due;
     clearTimeout(timer);
     timer = setTimeout(scanAgents, delay);
     timer.unref();
@@ -69,16 +72,22 @@ function terminalSessions(owner, {
   async function scanAgents() {
     timer = null;
     const candidates = [...live.values()].filter(entry =>
-      entry.checkAgent || entry.agent || entry.discoverUntil > Date.now());
+      entry.checkAgent || needsScan(entry));
     if (!candidates.length) return;
     scanning = true;
-    for (const entry of candidates) entry.checkAgent = false;
+    for (const entry of candidates) {
+      entry.checkAgent = false;
+      // Only a completed observation can clear this, even after the discovery deadline.
+      entry.retryAgent = true;
+    }
     try {
       const found = await inspect(candidates.map(entry => entry.process.pid));
+      failures = 0;
       for (const entry of candidates) {
         const pid = entry.process.pid;
         const agent = found.has(pid) ? found.get(pid) : null;
         if (agent === undefined) continue;
+        entry.retryAgent = false;
         if (agent && !entry.checkAgent) entry.discoverUntil = 0;
         if (entry.agent !== agent) {
           entry.agent = agent;
@@ -86,11 +95,14 @@ function terminalSessions(owner, {
         }
       }
     } catch {
-      // Retain labels and pending discovery windows when a shared scan fails.
+      // Preserve pending observations and back off while the shared inspector is unavailable.
+      failures = Math.min(failures + 1, 5);
     } finally {
       scanning = false;
       if ([...live.values()].some(entry => entry.checkAgent)) scheduleScan();
-      else if ([...live.values()].some(entry => entry.agent || entry.discoverUntil > Date.now())) scheduleScan(4000);
+      else if ([...live.values()].some(needsScan)) {
+        scheduleScan(Math.min(60000, 4000 * 2 ** Math.max(0, failures - 1)));
+      } else failures = 0;
     }
   }
   function close(id) {

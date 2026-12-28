@@ -85,3 +85,20 @@ import Testing
     #expect(terminal.isRunning)
     #expect(terminal.sidebarAgent == nil)
 }
+
+@MainActor
+@Test func nestedShellClearsDepartedAgentLogo() async throws {
+    let terminal = TerminalSession(directory: FileManager.default.temporaryDirectory,
+                                   workspaceID: UUID(), hub: SessionHub(),
+                                   localCommand: .init(executable: "/bin/zsh", arguments: ["-f"]))
+    defer { terminal.close() }
+    terminal.send(Data("/bin/bash --noprofile --norc -i\r".utf8))
+    try await Task.sleep(for: .milliseconds(500))
+    terminal.reportAgentEvent(.init(provider: .codex, kind: .sessionStart,
+                                    sessionID: UUID().uuidString, directory: nil))
+    #expect(terminal.sidebarAgent == .codex)
+    terminal.send(Data("echo ready\r".utf8))
+    for _ in 0..<100 where terminal.sidebarAgent != nil { try await Task.sleep(for: .milliseconds(30)) }
+    #expect(terminal.isRunning)
+    #expect(terminal.sidebarAgent == nil)
+}

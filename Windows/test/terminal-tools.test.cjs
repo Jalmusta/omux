@@ -166,7 +166,12 @@ test('startup detection retries missing agents, survives a failed batch and stop
   const profile = process.platform === 'linux' ? 'bash' : 'powershell';
   for (const id of [first,second]) await sessions.start({id,profile,cols:80,rows:24});
   const tick = async ms => { t.mock.timers.tick(ms); await Promise.resolve(); };
-  await tick(400);
+  // Repeated input in the second pane must not postpone the first pane's scan.
+  for (let i=0;i<3;i++) {
+    await tick(100);
+    sessions.write(second,'agent\r');
+  }
+  await tick(100);
   assert.deepEqual(events,[[first,'codex']]);
   await tick(4000);
   assert.deepEqual(events,[[first,'codex']]);
@@ -181,4 +186,26 @@ test('startup detection retries missing agents, survives a failed batch and stop
   assert.deepEqual(scans.slice(4),[[1],[1],[1]]);
   sessions.close(first);
   sessions.close(second);
+});
+
+test('unlabeled panes recover after an inspection outage longer than the discovery window', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout']});
+  let attempts = 0;
+  const events = [];
+  const sessions = terminalSessions({isDestroyed:()=>false,send:(_,id,value)=>events.push([id,value])},{
+    shell:()=>({file:'shell',args:[]}),
+    spawn:()=>({pid:42,onData(){},onExit(){},write(){},kill(){}}),
+    inspect:async () => {
+      if (++attempts <= 3) throw Error('busy');
+      return new Map([[42,'codex']]);
+    }
+  });
+  const id = randomUUID();
+  await sessions.start({id,profile:process.platform === 'linux' ? 'bash' : 'powershell',cols:80,rows:24});
+  for (const ms of [400,4000,8000,16000]) {
+    t.mock.timers.tick(ms);
+    await Promise.resolve();
+  }
+  assert.deepEqual(events,[[id,'codex']]);
+  sessions.close(id);
 });

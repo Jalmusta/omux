@@ -842,7 +842,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
               let foreground = pid_t(exactly: info.e_tpgid), foreground > 0,
               let name = Self.processName(foreground) else { return }
         // A killed agent may never emit SessionEnd. Drop its logo when the shell takes back the TTY.
-        if foreground == pid, reportedAgent != nil, ["zsh", "bash", "fish", "sh", "nu", "tcsh"].contains(name) {
+        if reportedAgent != nil, ["zsh", "bash", "fish", "sh", "nu", "tcsh"].contains(name) {
             reportedAgent = nil
         }
         let agent = SidebarAgent.foreground(pid: foreground, name: name)

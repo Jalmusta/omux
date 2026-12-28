@@ -1377,15 +1377,16 @@
     text.className = 'workspace-activity';
     text.setAttribute('role','status');
     text.textContent = 'Loading…';
+    let result;
     const open = button(kind === 'build' ? 'Open Build Log' : 'Open PR', () =>
-      api.workspace.activity(tab.folder,kind,true).catch(report));
+      api.workspace.openActivity(result.handle).catch(report));
     open.hidden = true;
     dialog.append(heading,text,open,button('Done',()=>dialog.close()));
     dialog.onclose = () => dialog.remove();
     document.body.append(dialog);
     dialog.showModal();
     try {
-      const result = await api.workspace.activity(tab.folder,kind,false);
+      result = await api.workspace.activity(tab.folder,kind);
       if (!dialog.open) return;
       text.textContent = result.text;
       if (kind === 'pr') {
@@ -1396,9 +1397,10 @@
     } catch (error) { text.textContent = error.message; }
   }
   async function workspaceMenu(tab) {
-    const pr = pullRequests.get(tab);
+    const cached = pullRequests.get(tab);
+    const pr = cached?.branch === project(tab).branch ? cached : undefined;
     const action = await api.workspace.menu({pinned:!!tab.pinned,up:canMove(tab,-1),down:canMove(tab,1),
-      number:pr?.branch === project(tab).branch ? pr?.number : undefined});
+      number:pr?.number});
     if (!action || !workspace.tabs.includes(tab)) return;
     if (action === 'pin') {
       tab.pinned = !tab.pinned;
@@ -1406,7 +1408,10 @@
       save();
     } else if (action === 'rename' || action === 'details') editWorkspace(tab,action === 'details');
     else if (action === 'up' || action === 'down') moveWorkspace(tab,action === 'up' ? -1 : 1);
-    else if (action === 'open') await api.workspace.activity(tab.folder,'pr',true);
+    else if (action === 'open') {
+      const result = pr ?? await api.workspace.activity(tab.folder,'pr');
+      await api.workspace.openActivity(result.handle);
+    }
     else if (action === 'pr' || action === 'build') await workspaceActivity(tab,action);
   }
 

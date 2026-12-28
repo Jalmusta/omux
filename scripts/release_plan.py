@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import subprocess
 
+from pr_markdown import visible_lines
+
 PACKAGE = Path("Windows/package.json")
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 
@@ -26,8 +28,7 @@ def merged_pr(pulls, sha):
 
 
 def skip_requested(body):
-    visible = re.sub(r"<!--.*?-->", "", body or "", flags=re.DOTALL)
-    visible = re.sub(r"(?ms)^[ \t]*(```|~~~).*?^\s*\1[ \t]*\r?$", "", visible)
+    visible = "\n".join(visible_lines(body))
     for section in re.split(r"(?im)^##[ \t]+release[ \t]*\r?$", visible)[1:]:
         section = re.split(r"(?m)^#{1,6}\s+", section, maxsplit=1)[0]
         if re.search(r"(?im)^[ \t]*[-*] \[x\][ \t]+`skip-release`(?:[ \t]|\r?$)", section):

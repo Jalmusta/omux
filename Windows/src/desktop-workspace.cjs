@@ -3,6 +3,25 @@ const { APP_URL } = require('./assets.cjs');
 const { MAX_PANES, isID, freshWorkspace, loadWorkspace, saveWorkspace } = require('./workspace.cjs');
 const { isDirectory, terminalSessions } = require('./terminal.cjs');
 
+// Keep validated URLs in the owning window. Renderers may only reopen a returned handle.
+function activityHandlers(lookup, open) {
+  const results = new Map();
+  return {
+    'workspace:activity': async (folder,kind) => {
+      const {url,...result} = await lookup(folder,kind);
+      const handle = require('node:crypto').randomUUID();
+      if (results.size >= 128) results.delete(results.keys().next().value);
+      results.set(handle,url);
+      return {...result,handle};
+    },
+    'workspace:open-activity': handle => {
+      const url = results.get(handle);
+      if (!url) throw Error('Activity expired. Refresh the workspace status.');
+      return open(url);
+    }
+  };
+}
+
 function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost, updates, sessionRuntime }) {
   const owner = window.webContents;
   // Observe output before the renderer can buffer it during text selection.
@@ -97,11 +116,10 @@ function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost
         menu.popup({window, callback:()=>setImmediate(resolve,null)});
       });
     },
-    'workspace:activity': async (folder,kind,open) => {
-      const result = await require('./project-actions.cjs').activity(checked(folder),kind);
-      if (open === true && !stopping) await require('electron').shell.openExternal(result.url);
-      return result;
-    },
+    ...activityHandlers(
+      (folder,kind) => require('./project-actions.cjs').activity(checked(folder),kind),
+      url => { if (!stopping) return require('electron').shell.openExternal(url); }
+    ),
     'workspace:issues': (folder,state,page) => require('./project-actions.cjs').issues(checked(folder),state,page),
     'workspace:diff': (folder,staged) => require('./project-actions.cjs').diff(checked(folder),staged),
     'workspace:commands': folder => require('./project-actions.cjs').commands(checked(folder)),
@@ -218,4 +236,4 @@ function attachWorkspace({ ipcMain, dialog, window, userData, preview, phoneHost
   return stop;
 }
 
-module.exports = { attachWorkspace };
+module.exports = { attachWorkspace, activityHandlers };
