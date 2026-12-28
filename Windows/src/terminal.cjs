@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { MAX_PANES, isID, isProfile } = require('./workspace.cjs');
 const { createWSLProfiles, wslDistribution } = require('./wsl.cjs');
+const { linuxAgent, windowsAgents } = require('./terminal-agents.cjs');
 
 function resolveShell(profile, env = process.env, exists = fs.existsSync) {
   if (process.platform === 'linux') {
@@ -39,6 +40,40 @@ function terminalSessions(owner, {
 } = {}) {
   const live = new Map();
   const pendingExits = new Set();
+  let timer, scanning = false;
+  function scheduleScan(delay = 400) {
+    if (scanning || !['linux','win32'].includes(process.platform)) return;
+    if (timer && delay !== 400) return;
+    clearTimeout(timer);
+    timer = setTimeout(scanAgents, delay);
+    timer.unref();
+  }
+  async function scanAgents() {
+    timer = null;
+    const candidates = [...live.values()].filter(entry =>
+      Number.isSafeInteger(entry.process?.pid) && !entry.controller && (entry.checkAgent || entry.agent));
+    if (!candidates.length) return;
+    scanning = true;
+    for (const entry of candidates) entry.checkAgent = false;
+    try {
+      const found = process.platform === 'win32'
+        ? await windowsAgents(candidates.map(entry => entry.process.pid)) : null;
+      await Promise.all(candidates.map(async entry => {
+        const pid = entry.process.pid;
+        const agent = found ? found.get(pid) ?? null : await linuxAgent(pid).catch(() => null);
+        if (entry.agent !== agent) {
+          entry.agent = agent;
+          entry.send('terminal:agent', agent);
+        }
+      }));
+    } catch {
+      // Shells remain usable when process inspection is unavailable.
+    } finally {
+      scanning = false;
+      if ([...live.values()].some(entry => entry.checkAgent)) scheduleScan();
+      else if ([...live.values()].some(entry => entry.agent)) scheduleScan(4000);
+    }
+  }
   function close(id) {
     const entry = live.get(id);
     if (!entry) return;
@@ -79,6 +114,8 @@ function terminalSessions(owner, {
         const send = (event, value) => {
           if (live.get(id) === entry && !owner.isDestroyed()) owner.send(event, id, value);
         };
+        entry.send = send;
+        entry.agent = null;
         term.onExit(({ exitCode }) => {
           try {
             send('terminal:exit', exitCode);
@@ -104,7 +141,12 @@ function terminalSessions(owner, {
     hasLive: () => live.size > 0,
     write(id, value) {
       if (typeof value !== 'string' || value.length > 64 * 1024) return;
-      live.get(id)?.process?.write(value);
+      const entry = live.get(id);
+      entry?.process?.write(value);
+      if (entry?.process && !entry.controller && /[\r\n\x03\x04]/.test(value)) {
+        entry.checkAgent = true;
+        scheduleScan();
+      }
     },
     resize(id, cols, rows) {
       const entry = live.get(id);

@@ -154,6 +154,7 @@
     edit: 'M4 16L17 3l4 4L8 20l-5 1z M14 6l4 4',
     branch: 'M5 3v14 M5 14c0-7 13-1 13-9 M3 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M16 3a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
     window: 'M2 5h20v14H2z M6 9h.1 M9 9h.1 M12 9h.1',
+    ai: 'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2z M6 9l3 3-3 3 M15 8q0 4 4 4-4 0-4 4 0-4-4-4 4 0 4-4z',
     inbox: 'M3 14l3-10h12l3 10v6H3z M3 14h6v2h6v-2h6',
     cloud: 'M6 19a5 5 0 0 1-1-10 7 7 0 0 1 14 2 4 4 0 0 1-1 8z'
   };
@@ -279,7 +280,10 @@
   function describeTab(label, tab, name) {
     const info = project(tab);
     const folder = info.folder || tab.folder || workspace.folder || 'Home';
-    label.title = [name, info.branch, folder, tab.workLink].filter(Boolean).join(' · ');
+    const models = leaves(tab.tree);
+    const {agents, detail} = terminalTools.indicators(models, tab.active, panes);
+    label.dataset.indicators = detail;
+    label.title = [name, detail, info.branch, folder, tab.workLink].filter(Boolean).join(' · ');
     label.dataset.detail = [info.branch,folder].filter(Boolean).join(' · ');
     label.textContent = name;
 
@@ -301,7 +305,29 @@
     if (path.textContent.length > 25) path.textContent = path.textContent.slice(0, 11) + '…' + path.textContent.slice(-13);
     const activity = document.createElement('span');
     activity.className = 'activity';
-    label.replaceChildren(icon(tab.pinned ? 'pin' : 'window'), title);
+    const heading = document.createElement('span');
+    heading.className = 'workspace-title';
+    heading.append(title);
+    if (tab.pinned && agents.length) heading.append(icon('pin'));
+    if (models.length > 1) {
+      const count = document.createElement('span');
+      count.className = 'workspace-count';
+      count.textContent = models.length;
+      heading.append(count);
+    }
+    const logos = document.createElement('span');
+    logos.className = 'workspace-logos';
+    if (!agents.length) logos.append(icon(tab.pinned ? 'pin' : 'window'));
+    for (const agent of agents.slice(0,2)) {
+      if (agent === 'other') logos.append(icon('ai'));
+      else {
+        const image = document.createElement('img');
+        image.alt = '';
+        image.src = 'agent-'+agent+'.svg';
+        logos.append(image);
+      }
+    }
+    label.replaceChildren(logos, heading);
     if (info.branch) {
       const branch = document.createElement('small');
       branch.title = info.branch;
@@ -607,6 +633,10 @@
         review.append(...actions);
       }
       if(changesOnly===true){palette.close();return reviewDiff(false);}
+      if (pane?.selection()) {
+        add('Copy terminal selection as one line', () => pane.copySelection('single'));
+        add('Copy terminal selection verbatim', () => pane.copySelection('verbatim'));
+      }
       if(tab.workLink)add('Copy linked work URL',()=>api.workspace.copy(tab.workLink));
       add('Omnix · Tasks',()=>showWork('Tasks'));
       add('New workspace with Omnix…',()=>{
@@ -710,6 +740,7 @@
       const shell = await api.terminal.start({ id, folder: tab.folder, profile: pane.model.profile, ...target, resumeOnly });
       if (!isCurrent()) return;
       if (!shell) throw Error('Terminal closed.');
+      if (shell.agent) pane.agent = shell.agent;
       if (shell.history) {
         pane.replaying = true;
         await terminalReplay.restore(pane.terminal, shell, target, isCurrent);
@@ -750,6 +781,12 @@
     if (pane.starting) pane.starting.output.push(data);
     else pane.feed(data);
   });
+  api.terminal.onAgent?.((id, agent) => {
+    const pane = sessions.get(id);
+    if (!pane) return;
+    pane.agent = agent;
+    updateStatuses();
+  });
   function terminalExited(pane, id, code) {
     sessions.delete(id);
     pane.session = null;
@@ -780,6 +817,7 @@
     if (tab.active === id) return;
     tab.active = id;
     markSelected();
+    updateStatuses();
     save();
   }
 
@@ -806,14 +844,21 @@
     terminal.loadAddon(fit);
     const pane = { element, view, title, status: paneMessage, terminal, fit, model, session: null };
     let selecting = false;
-    let snapshot = '';
+    let snapshot = null;
+    const capture = () => terminalTools.capture(terminal, pane.codex || pane.agent);
+    pane.selection = () => snapshot || capture();
+    pane.copySelection = style => {
+      const text = terminalTools.copyText(pane.selection(), style);
+      if (text) api.workspace.copy(text).catch(report);
+      if (!terminal.hasSelection()) snapshot = null;
+    };
     let queued = [];
     let size = 0;
     function release() {
       if (!selecting) return;
       selecting = false;
       window.removeEventListener('mouseup', release);
-      snapshot = terminal.getSelection();
+      snapshot = capture();
       if (queued.length) terminal.write(queued.join(''));
       queued = [];
       size = 0;
@@ -825,7 +870,7 @@
     };
     view.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
-      snapshot = '';
+      snapshot = null;
       selecting = true;
       // xterm finishes its selection on mouseup, after pointerup.
       window.addEventListener('mouseup', release, { once: true });
@@ -836,8 +881,8 @@
       if (event.pointerType !== 'mouse') release();
     });
     view.addEventListener('copy', event => {
-      if (!snapshot || !event.clipboardData || !terminal.getSelection()) return;
-      event.clipboardData.setData('text/plain', snapshot);
+      if (!event.clipboardData || !terminal.hasSelection()) return;
+      event.clipboardData.setData('text/plain', terminalTools.copyText(pane.selection()));
       event.preventDefault();
       event.stopPropagation();
     }, true);
@@ -848,18 +893,17 @@
     };
     terminal.attachCustomKeyEventHandler(event => {
       const copy = event.ctrlKey && !event.altKey && event.key.toLowerCase() === 'c';
-      const text = copy ? (snapshot || terminal.getSelection()) : '';
-      if (copy && text) {
+      if (copy && (snapshot || terminal.hasSelection())) {
         if (event.type === 'keydown') {
           event.preventDefault();
-          api.workspace.copy(text).catch(report);
           // If a redraw already removed the highlight, consume the saved
           // selection once. The next Ctrl+C must reach the running program.
-          if (!terminal.getSelection()) snapshot = '';
+          pane.copySelection('normal');
         }
         return false;
       }
-      if (event.type === 'keydown' && !['Shift','Control','Alt'].includes(event.key)) snapshot = '';
+      if (event.type === 'keydown' && !['Shift','Control','Alt'].includes(event.key) &&
+          !(event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'p')) snapshot = null;
       return true;
     });
     pane.retry = button('Restart Shell', () => { startPane(pane); terminal.focus(); });
@@ -967,6 +1011,10 @@
     function updateRequest(kind,value) {
       const last = state.snapshot().attentionID;
       state.update(kind,value);
+      if (!pane.replaying && kind === 'status' && pane.codex !== state.active()) {
+        pane.codex = state.active();
+        updateStatuses();
+      }
       const next = state.snapshot();
       if (displayedApproval && !state.awaitingPrompt()) {
         displayedApproval=false;
@@ -983,7 +1031,11 @@
           auth:'Codex needs you to sign in'})[next.codexAction] ?? 'Codex reported an error');
       }
     }
-    pane.clearRequest = () => updateRequest('status','state=clear');
+    pane.clearRequest = () => {
+      pane.agent = null;
+      snapshot = null;
+      updateRequest('status','state=clear');
+    };
     terminal.parser.registerOscHandler(7501, value => {
       if (value.length <= 120) updateRequest('status',value);
       return true;
@@ -1203,6 +1255,11 @@
       const select = tabs.children[index]?.firstElementChild;
       if (!select) return;
       const models = leaves(tab.tree);
+      const indicators = terminalTools.indicators(models, tab.active, panes);
+      if (select.dataset.indicators !== indicators.detail) {
+        describeTab(select, tab, titles().get(tab.id));
+        delete select.dataset.status;
+      }
       // An acknowledged or restored approval can still need a decision without a new notification.
       if (models.some(model => panes.get(model.id)?.attention)) unread++;
       const pending = models.filter(model => panes.get(model.id)?.pendingApproval()).length;

@@ -24,6 +24,7 @@ function codexStatus() {
       else if (action !== next || !attentionID) attentionID = crypto.randomUUID();
       action = next;
     },
+    active() { return active; },
     awaitingPrompt() { return titleQuestion && !explicit && !failure; },
     snapshot() {
       if (failure) return {activity:'error', attentionID};

@@ -65,6 +65,8 @@ function serve(secret) {
       if(event==='terminal:output'){
         pane.history.append(data);
         trimReplay(panes);
+      }else if(event==='terminal:agent'){
+        pane.agent=data;
       }else{
         panes.delete(id);
         checkIdle();
@@ -89,7 +91,7 @@ function serve(secret) {
             pane.client=socket;
             const snapshot=pane.history.snapshot();
             if(terminals.resize(id,request.cols,request.rows))pane.history.resize(request.cols,request.rows);
-            return done({...pane.shell,...snapshot,resumed:true});
+            return done({...pane.shell,...snapshot,agent:pane.agent,resumed:true});
           }
           if(request.resumeOnly)throw Error(MISSING_SESSION);
           pane={folder,profile:request.profile,client:socket,history:terminalHistory(request.cols,request.rows)};
