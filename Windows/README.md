@@ -14,9 +14,10 @@ older preview, uninstall the current app first and then run the older setup.
 
 1. Open [Omux releases](https://github.com/Omnix-hq/omux/releases) and download the Windows x64 setup executable and `SHA256SUMS.txt` from the same release. For a development build, sign in to GitHub, open a passing [Build and test run](https://github.com/Omnix-hq/omux/actions/workflows/build.yml?query=branch%3Amain), and extract its **omux-windows-x64-preview-…** artifact.
 2. Verify the installer with `Get-FileHash .\omux-windows-x64-*-setup.exe -Algorithm SHA256` and compare the result with the matching line in `SHA256SUMS.txt`.
-3. Run the versioned setup executable and open **Omux** from the Start menu.
+3. For signed releases, run `Get-AuthenticodeSignature .\omux-windows-x64-*-setup.exe | Format-List Status,SignerCertificate,TimeStamperCertificate`. Check that the status is `Valid`, the publisher matches the expected Omux publisher, and a timestamp certificate is present. The release's `windows-verification.json` records the signer subject. Stop if any check fails.
+4. Run the verified setup executable and open **Omux** from the Start menu.
 
-The preview installer is unsigned. It installs for the current user and includes
+Development artifacts and older previews may be unsigned. New signed builds can still trigger SmartScreen while reputation develops. The installer runs for the current user and includes
 Electron and the Windows terminal runtime. Node.js and administrator access are
 only relevant to development tooling and are unnecessary for the installed app.
 Use **Settings → Apps → Installed apps → Omux Windows Preview → Uninstall** to
