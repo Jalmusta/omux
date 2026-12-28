@@ -50,6 +50,18 @@ import Testing
     #expect(bookmarks.map(\.url.absoluteString) == [start, guide])
 }
 
+@Test func bookmarkSearchTrimsOnlyOuterWhitespace() {
+    let guide = BrowserBookmark(url: URL(string: "https://docs.example.invalid/guide")!, title: "Guide")
+    let gettingStarted = BrowserBookmark(url: URL(string: "https://docs.example.invalid/getting-started")!, title: "Getting Started")
+
+    #expect(guide.matches(search: "  Guide  "))
+    #expect(guide.matches(search: "  docs.example.invalid/guide  "))
+    #expect(guide.matches(search: " \n\t"))
+    #expect(gettingStarted.matches(search: "  Getting Started  "))
+    #expect(!gettingStarted.matches(search: "Getting  Started"))
+    #expect(!guide.matches(search: "Missing"))
+}
+
 @MainActor
 @Test func bookmarkRemovalUsesTheFilteredBookmarkURLAndPersistsTheRemainingOrder() throws {
     let suite = "OmuxBookmarkRemoval-\(UUID())"
