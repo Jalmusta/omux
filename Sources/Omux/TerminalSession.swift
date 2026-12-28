@@ -128,17 +128,28 @@ final class ShellView: LocalProcessTerminalView {
     private(set) var applyingReplay = false
     private var pendingTerminalClick: NSEvent?
     private var selectsLocalText = false
-    private var selectionAtRelease: String?
+    private var selectionAtRelease: TerminalCopy?
     private var repaintSelection: RepaintSelection?
 
     override func copy(_ sender: Any) {
         copySelection(to: .general)
     }
 
-    var selectedCommand: String? { selection.active ? (selectionAtRelease ?? getSelection()) : nil }
+    var selectedCommand: String? { selection.active ? (selectionAtRelease?.original ?? getSelection()) : nil }
 
-    func copySelection(to clipboard: NSPasteboard) {
-        guard let text = selectedCommand, !text.isEmpty else { return }
+    private func captureSelection() -> TerminalCopy? {
+        guard let text = getSelection() else { return nil }
+        let a = selection.start, b = selection.end
+        let (start, end) = (a.row, a.col) <= (b.row, b.col) ? (a, b) : (b, a)
+        let terminal = getTerminal()
+        return TerminalCopy(original: text, columns: terminal.cols, startColumn: start.col,
+                            endsAtNextRow: start.row != end.row && end.col == 0,
+                            interactive: codexActive || terminal.isCurrentBufferAlternate || terminal.mouseMode != .off)
+    }
+
+    func copySelection(to clipboard: NSPasteboard, style: TerminalCopy.Style = .normal) {
+        guard selection.active, let text = (selectionAtRelease ?? captureSelection())?.text(style),
+              !text.isEmpty else { return }
         clipboard.clearContents()
         clipboard.setString(text, forType: .string)
     }
@@ -268,7 +279,7 @@ final class ShellView: LocalProcessTerminalView {
             let anchor = repaintSelection
             withLocalSelection { super.dataReceived(slice: slice) }
             if let anchor, !terminal.synchronizedOutputActive {
-                updateSelection(anchor, snapshot: snapshot, in: terminal)
+                updateSelection(anchor, snapshot: snapshot?.original, in: terminal)
             }
             if selection.active {
                 selectionAtRelease = snapshot
@@ -343,7 +354,7 @@ final class ShellView: LocalProcessTerminalView {
 
     override func mouseUp(with event: NSEvent) {
         defer {
-            if selection.active { selectionAtRelease = getSelection() }
+            if selection.active { selectionAtRelease = captureSelection() }
         }
         if let down = pendingTerminalClick {
             pendingTerminalClick = nil
