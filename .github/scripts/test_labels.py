@@ -33,6 +33,22 @@ class LabelTests(unittest.TestCase):
             self.assertEqual(labels.pr_type(choose(name).replace("\n", "\r\n")), name)
         self.assertIsNone(labels.pr_type(TEMPLATE.replace("[ ]", "[X]")))
 
+    def test_verification_is_independent_of_change_type(self):
+        tasks = """  - [x] macOS build passed
+  - [x] Four standalone sign-in tests passed
+  - [x] Isolated window routing test passed
+  - [x] Live Google account authentication"""
+        checklist = "- [x] `bug` Fix incorrect behavior\n- [ ] `enhancement` Add a feature\n"
+        for prefix in ("", "## Change type\n", "  ## Change type\n"):
+            for divider in ("", "## Changes\n  ## Verification\n"):
+                body = prefix + checklist + divider + tasks
+                self.assertEqual(labels.pr_type(body.replace("\n", "\r\n")), "bug")
+                self.assertEqual(labels.pr_type(body + "\n- [x] `skip-release` Skip release"), "bug")
+        self.assertEqual(labels.pr_type(checklist + "  ## Verification\n- [x] `performance` checked"), "bug")
+        self.assertIsNone(labels.pr_type("## Change type\n" + tasks))
+        self.assertIsNone(labels.pr_type(checklist.replace("[ ]", "[x]") + tasks))
+        self.assertIsNone(labels.pr_type("## Verification\n- [x] `bug`"))
+
     def test_reject_non_choices(self):
         for name in ("breaking-change", "skip-release", "priority: P1", "unrecognized"):
             self.assertIsNone(labels.pr_type(f"## Change type\n- [x] `{name}`"))

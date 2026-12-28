@@ -25,6 +25,7 @@ Describe the user-visible behavior and link related issues.
 ## Verification
 
 List the builds, tests, devices, or OS versions used. Add screenshots for visible changes.
+You can check multiple verification items here without affecting the change type.
 
 ## Configuration
 

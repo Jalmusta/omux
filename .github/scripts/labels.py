@@ -78,18 +78,19 @@ def issue_labels(title, body, existing):
 
 
 def pr_type(body):
-    # Only parse the template section. Free text cannot request other labels.
+    # Ignore examples and comments before looking for the change-type checklist.
     visible = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
     visible = re.sub(r"(?ms)^[ \t]*(```|~~~).*?^\s*\1[ \t]*\r?$", "", visible)
-    sections = re.split(r"(?im)^##[ \t]+change type[ \t]*\r?$", visible)
-    if len(sections) != 2:
+    sections = re.split(r"(?im)^[ \t]*##[ \t]+change type[ \t]*\r?$", visible)
+    if len(sections) > 2:
         return None
-    section = re.split(r"(?m)^#{1,6}\s+", sections[1], maxsplit=1)[0]
-    checked = re.findall(r"(?im)^\s*[-*] \[x\][ \t]+([^\r\n]+)", section)
-    if len(checked) != 1:
+    # Some PRs paste the template starting at its first checkbox, without the heading.
+    if len(sections) == 1 and not re.match(r"\s*[-*+]\s+\[[ xX]\]\s+`", visible):
         return None
-    match = re.fullmatch(r"`([^`]+)`(?:[ \t]+.*)?", checked[0])
-    return match[1] if match and match[1] in TYPES else None
+    section = re.split(r"(?m)^[ \t]*#{1,6}[ \t]+", sections[-1], maxsplit=1)[0]
+    checked = re.findall(r"(?m)^[ \t]*[-*+][ \t]+\[[xX]\][ \t]+`([^`\r\n]+)`(?=[ \t]|\r?$)", section)
+    choices = [name for name in checked if name in TYPES]
+    return choices[0] if len(choices) == 1 else None
 
 
 def file_labels(files):
