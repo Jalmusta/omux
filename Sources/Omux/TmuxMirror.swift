@@ -31,6 +31,11 @@ final class TmuxMirror {
     private(set) var isConnected = false
     private(set) var focusGeneration = 0
     private(set) var focusedPane: String?
+    private var selectedPanes: Set<String> = []
+    var selectedSurface: ShellView? {
+        guard let id = focusedPane, selectedPanes.contains(id) else { return nil }
+        return surfaces[id]
+    }
     var current: Window? { windows.first(where: \.active) ?? windows.first }
     var canZoom: Bool { current.map { $0.zoomed || $0.layout.panes.count > 1 } ?? false }
     private let connection: WorkspaceConnection
@@ -125,6 +130,7 @@ final class TmuxMirror {
         output = nil
         stderr = nil
         pending.removeAll()
+        selectedPanes.removeAll()
         surfaces.removeAll()
         windows = []
         focusedPane = nil
@@ -269,6 +275,7 @@ final class TmuxMirror {
 
     private func update(_ next: [Window]) {
         let paneIDs = Set(next.flatMap { $0.layout.panes.map(\.id) })
+        selectedPanes.formIntersection(paneIDs)
         surfaces = surfaces.filter { paneIDs.contains($0.key) }
         for pane in next.flatMap(\.layout.panes) where surfaces[pane.id] == nil {
             let terminal = ShellView(frame: NSRect(x: 0, y: 0, width: 500, height: 300))
@@ -277,6 +284,10 @@ final class TmuxMirror {
             let id = pane.id
             terminal.externalInput = { [weak self] bytes in self?.sendBytes(bytes, to: id) }
             terminal.onFocus = { [weak self] in self?.focus(id) }
+            terminal.onSelection = { [weak self] selected in
+                if selected { self?.selectedPanes.insert(id) }
+                else { self?.selectedPanes.remove(id) }
+            }
             surfaces[id] = terminal
             capture(id, terminal: terminal)
         }

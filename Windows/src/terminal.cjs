@@ -35,14 +35,32 @@ function validSize(cols, rows) {
   return Number.isInteger(cols) && cols >= 2 && cols <= 500 && Number.isInteger(rows) && rows >= 1 && rows <= 300;
 }
 
+async function inspectAgents(pids) {
+  if (process.platform === 'win32') return windowsAgents(pids);
+  // An unreadable /proc entry is unknown, not a confirmed departure.
+  const found = new Map();
+  await Promise.all(pids.map(async pid => {
+    try { found.set(pid, await linuxAgent(pid)); }
+    catch { found.set(pid, undefined); }
+  }));
+  return found;
+}
+
 function terminalSessions(owner, {
+  inspect = ['linux','win32'].includes(process.platform) ? inspectAgents : null,
   spawn = (...args) => require('node-pty').spawn(...args), shell = resolveShell, wsl = createWSLProfiles()
 } = {}) {
   const live = new Map();
   const pendingExits = new Set();
   let timer, scanning = false;
+  function discover(entry) {
+    if (!inspect || entry.controller || !Number.isSafeInteger(entry.process?.pid)) return;
+    entry.checkAgent = true;
+    entry.discoverUntil = Date.now() + 12000;
+    scheduleScan();
+  }
   function scheduleScan(delay = 400) {
-    if (scanning || !['linux','win32'].includes(process.platform)) return;
+    if (scanning) return;
     if (timer && delay !== 400) return;
     clearTimeout(timer);
     timer = setTimeout(scanAgents, delay);
@@ -51,27 +69,28 @@ function terminalSessions(owner, {
   async function scanAgents() {
     timer = null;
     const candidates = [...live.values()].filter(entry =>
-      Number.isSafeInteger(entry.process?.pid) && !entry.controller && (entry.checkAgent || entry.agent));
+      entry.checkAgent || entry.agent || entry.discoverUntil > Date.now());
     if (!candidates.length) return;
     scanning = true;
     for (const entry of candidates) entry.checkAgent = false;
     try {
-      const found = process.platform === 'win32'
-        ? await windowsAgents(candidates.map(entry => entry.process.pid)) : null;
-      await Promise.all(candidates.map(async entry => {
+      const found = await inspect(candidates.map(entry => entry.process.pid));
+      for (const entry of candidates) {
         const pid = entry.process.pid;
-        const agent = found ? found.get(pid) ?? null : await linuxAgent(pid).catch(() => null);
+        const agent = found.has(pid) ? found.get(pid) : null;
+        if (agent === undefined) continue;
+        if (agent && !entry.checkAgent) entry.discoverUntil = 0;
         if (entry.agent !== agent) {
           entry.agent = agent;
           entry.send('terminal:agent', agent);
         }
-      }));
+      }
     } catch {
-      // Shells remain usable when process inspection is unavailable.
+      // Retain labels and pending discovery windows when a shared scan fails.
     } finally {
       scanning = false;
       if ([...live.values()].some(entry => entry.checkAgent)) scheduleScan();
-      else if ([...live.values()].some(entry => entry.agent)) scheduleScan(4000);
+      else if ([...live.values()].some(entry => entry.agent || entry.discoverUntil > Date.now())) scheduleScan(4000);
     }
   }
   function close(id) {
@@ -116,6 +135,7 @@ function terminalSessions(owner, {
         };
         entry.send = send;
         entry.agent = null;
+        discover(entry);
         term.onExit(({ exitCode }) => {
           try {
             send('terminal:exit', exitCode);
@@ -144,8 +164,7 @@ function terminalSessions(owner, {
       const entry = live.get(id);
       entry?.process?.write(value);
       if (entry?.process && !entry.controller && /[\r\n\x03\x04]/.test(value)) {
-        entry.checkAgent = true;
-        scheduleScan();
+        discover(entry);
       }
     },
     resize(id, cols, rows) {

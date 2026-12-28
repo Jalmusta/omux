@@ -228,13 +228,13 @@ private struct WorkspaceCommands: Commands {
         }
         CommandGroup(after: .pasteboard) {
             Button("Copy Terminal Selection as One Line") {
-                model.activeTerminal?.view.copySelection(to: .general, style: .singleLine)
+                copySurface?.copySelection(to: .general, style: .singleLine)
             }
-            .disabled(model.activeTerminal?.hasSelection != true)
+            .disabled(copySurface == nil)
             Button("Copy Terminal Selection Verbatim") {
-                model.activeTerminal?.view.copySelection(to: .general, style: .verbatim)
+                copySurface?.copySelection(to: .general, style: .verbatim)
             }
-            .disabled(model.activeTerminal?.hasSelection != true)
+            .disabled(copySurface == nil)
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save") {
@@ -377,6 +377,12 @@ private struct WorkspaceCommands: Commands {
             Button("Account…") { model.openAccount() }
             Button("Mobile Access…") { model.showsMobileAccess = true }
         }
+    }
+
+    private var copySurface: ShellView? {
+        if let mirror = model.active.tmuxMirror { return mirror.selectedSurface }
+        guard let terminal = model.activeTerminal, terminal.hasSelection else { return nil }
+        return terminal.view
     }
 
     private var canSave: Bool {

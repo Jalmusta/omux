@@ -852,9 +852,14 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private func refreshCodexDirectory() {
         guard isRunning, connection?.sshEndpoint == nil, hookDirectory == nil else { return }
         // Some Codex builds do not send OSC 7501. Require their foreground process instead.
-        if !view.codexActive && foregroundAgent != .codex {
-            if footerDirectory != nil { footerDirectory = nil }
-            return
+        // Logo aliases and interpreter launchers are not evidence of a Codex thread.
+        if !view.codexActive {
+            guard let pid = processID, let info = Self.processInfo(pid),
+                  let foreground = pid_t(exactly: info.e_tpgid), foreground > 0,
+                  Self.processName(foreground) == "codex" else {
+                footerDirectory = nil
+                return
+            }
         }
         guard !view.canScroll || view.scrollPosition >= 1 else { return }
         let terminal = view.getTerminal()

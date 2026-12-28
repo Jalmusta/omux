@@ -56,3 +56,27 @@ import Testing
     let agent = TerminalCopy(original: source, columns: 20, startColumn: 0, endsAtNextRow: false, interactive: true)
     #expect(agent.text(.normal) == source.replacingOccurrences(of: "/\n  some/path", with: "/some/path"))
 }
+
+@MainActor
+@Test func terminalCopyUsesFinalRowCellsAndPreservesShellBoundaries() {
+    func copy(_ text: String, _ style: TerminalCopy.Style = .normal, start: Int = 0) -> String {
+        TerminalCopy(original: text, columns: 20, startColumn: start, endsAtNextRow: false,
+                     interactive: true).text(style)
+    }
+    let url = "https://example.com/" + String(repeating: "a", count: 19)
+    let wide = "/tmp/" + String(repeating: "界", count: 7)
+    for style in [TerminalCopy.Style.normal, .singleLine] {
+        for prefix in [url, wide, url + "b"] {
+            #expect(copy(prefix + "\n  file", style) == prefix + "file")
+        }
+        let partial = String(url.dropLast(2))
+        #expect(copy(partial + "\n  file", style, start: 2) == partial + "file")
+        #expect(copy("   ", style) == "   ")
+    }
+    let marks = "/tmp/" + String(repeating: "a\u{301}", count: 7) + "\n  file"
+    #expect(copy(marks) == marks)
+    let block = "if test -f README\nthen\n  echo ok\nfi"
+    #expect(copy(block) == block)
+    #expect(copy(block, .singleLine) == "if test -f README then echo ok fi")
+    #expect(copy(block, .verbatim) == block)
+}

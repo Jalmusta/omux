@@ -35,14 +35,44 @@ struct TerminalCopy {
             result += join
             result += style == .singleLine || (previous != nil && join != "\n") ? content : line
             previous = line
-            previousGap = columns - (index == 0 ? startColumn : 0) - line.count
+            previousGap = remainingCells(line, start: index == 0 ? startColumn : 0)
         }
-        return result
+        // A whitespace-only selection must still replace the clipboard.
+        return result.isEmpty ? original : result
+    }
+
+    private func remainingCells(_ line: Substring, start: Int) -> Int {
+        guard columns > 0 else { return Int.max }
+        if line.utf8.allSatisfy({ $0 < 128 }) {
+            return (columns - (start + line.utf8.count) % columns) % columns
+        }
+        // wcwidth uses the calling thread's locale. CLI launches can inherit C.
+        let locale = newlocale(LC_CTYPE_MASK, "en_US.UTF-8", nil)
+        let old = uselocale(locale)
+        defer {
+            uselocale(old)
+            if let locale { freelocale(locale) }
+        }
+        var column = start
+        for character in line {
+            let scalars = character.unicodeScalars
+            let width = scalars.contains("\u{fe0f}") ? 2 :
+                scalars.reduce(0) { max($0, Int(wcwidth(Int32($1.value)))) }
+            if column + width > columns { column = 0 }
+            column += width
+        }
+        return columns - column
     }
 
     private func separator(after line: Substring, before next: Substring, gap: Int, indent: Int,
                            continuesToken: Bool, style: Style) -> String {
         guard interactive || style == .singleLine, !line.isEmpty, !next.isEmpty else { return "\n" }
+        if style == .normal {
+            let keyword = next.prefix { !$0.isWhitespace && $0 != ";" }
+            if ["then", "elif", "else", "fi", "do", "done", "esac", "if", "for", "while", "until", "case"].contains(keyword) {
+                return "\n"
+            }
+        }
         let token = line.lastIndex(of: " ").map { line[line.index(after: $0)...] } ?? line
         let link = token.hasPrefix("https://") || token.hasPrefix("http://")
         let path = token.hasPrefix("/") || token.hasPrefix("~/") || token.hasPrefix("./")

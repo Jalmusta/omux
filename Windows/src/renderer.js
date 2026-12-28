@@ -784,7 +784,7 @@
   api.terminal.onAgent?.((id, agent) => {
     const pane = sessions.get(id);
     if (!pane) return;
-    pane.agent = agent;
+    terminalTools.agentChanged(pane, agent);
     updateStatuses();
   });
   function terminalExited(pane, id, code) {

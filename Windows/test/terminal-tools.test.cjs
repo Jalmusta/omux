@@ -4,7 +4,7 @@ const {randomUUID} = require('node:crypto');
 const {setTimeout: delay} = require('node:timers/promises');
 const {terminalSessions} = require('../src/terminal.cjs');
 const {identify, linuxAgent, windowsAgents} = require('../src/terminal-agents.cjs');
-const {capture, copyText, indicators} = require('../src/terminal-tools.js');
+const {agentChanged, capture, copyText, indicators} = require('../src/terminal-tools.js');
 const {codexStatus} = require('../src/codex-status.js');
 const {assetForURL} = require('../src/assets.cjs');
 const {bundleFiles} = require('../scripts/bundle.cjs');
@@ -96,4 +96,72 @@ test('agent prose, indented code, emoji, and one-line mode', () => {
   assert.equal(copyText(selection),'  A very long line that wraps here\n\n    print("a  b") 👋');
   assert.equal(copyText({...selection,interactive:false}),'  A very long line\n  that wraps here\n\n    print("a  b") 👋');
   assert.equal(copyText(selection,'single'),'A very long line that wraps here print("a  b") 👋');
+});
+
+test('copy uses the final row of terminal cells and preserves shell boundaries', () => {
+  const copy = (original, style, start = 0) => copyText({original,cols:20,start,interactive:true},style);
+  const url = 'https://example.com/' + 'a'.repeat(19);
+  const wide = '/tmp/' + '界'.repeat(7);
+  for (const style of ['normal','single']) {
+    for (const prefix of [url, wide, url+'b']) {
+      assert.equal(copy(prefix+'\n  file',style),prefix+'file');
+    }
+    assert.equal(copy(url.slice(0,-2)+'\n  file',style,2),url.slice(0,-2)+'file');
+    assert.equal(copy('   ',style),'   ');
+  }
+  const marks = '/tmp/' + 'a\u0301'.repeat(7) + '\n  file';
+  assert.equal(copy(marks),marks);
+  const block = 'if test -f README\nthen\n  echo ok\nfi';
+  assert.equal(copy(block),block);
+  assert.equal(copy(block,'single'),'if test -f README then echo ok fi');
+  assert.equal(copy(block,'verbatim'),block);
+});
+
+test('only departure of an observed Codex process invalidates its OSC logo', () => {
+  const pane = {codex:true, attention:true};
+  agentChanged(pane, null);
+  assert.equal(pane.codex,true);
+  agentChanged(pane,'codex');
+  agentChanged(pane,'claudecode');
+  assert.deepEqual(pane,{codex:false,agent:'claudecode',attention:true});
+  agentChanged(pane,'codex');
+  pane.codex = true;
+  agentChanged(pane,null);
+  assert.equal(pane.codex,false);
+});
+
+test('startup detection retries missing agents, survives a failed batch and stops polling idle panes', async t => {
+  t.mock.timers.enable({apis:['Date','setTimeout']});
+  const events = [], scans = [];
+  let pid = 0;
+  const sessions = terminalSessions({isDestroyed:()=>false,send:(_,id,value)=>events.push([id,value])},{
+    shell:()=>({file:'shell',args:[]}),
+    spawn:()=>({pid:++pid,onData(){},onExit(){},write(){},kill(){}}),
+    inspect:async pids=>{
+      scans.push(pids);
+      if (scans.length === 1) return new Map([[1,'codex']]);
+      if (scans.length === 2) throw Error('PowerShell timeout');
+      if (scans.length === 3) return new Map([[2,'antigravity']]);
+      return new Map();
+    }
+  });
+  const first = randomUUID(), second = randomUUID();
+  const profile = process.platform === 'linux' ? 'bash' : 'powershell';
+  for (const id of [first,second]) await sessions.start({id,profile,cols:80,rows:24});
+  const tick = async ms => { t.mock.timers.tick(ms); await Promise.resolve(); };
+  await tick(400);
+  assert.deepEqual(events,[[first,'codex']]);
+  await tick(4000);
+  assert.deepEqual(events,[[first,'codex']]);
+  await tick(4000);
+  assert.deepEqual(scans,[[1,2],[1,2],[1,2]]);
+  assert.deepEqual(events.slice(1),[[first,null],[second,'antigravity']]);
+  await tick(4000);
+  assert.deepEqual(scans.at(-1),[2]);
+  sessions.write(first,'agent\r');
+  await tick(400);
+  for (let i=0;i<5;i++) await tick(4000);
+  assert.deepEqual(scans.slice(4),[[1],[1],[1]]);
+  sessions.close(first);
+  sessions.close(second);
 });
