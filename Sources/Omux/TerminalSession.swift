@@ -422,6 +422,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private let startsWithCommand: Bool
     private var closed = false
     private var directoryRefreshScheduled = false
+    private var discoveryRetries = 0
     private var columns = 80
     private var rows = 24
     private var scrollback = 500 // SwiftTerm’s initial buffer capacity
@@ -457,7 +458,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
             if self?.hasSelection != selected { self?.hasSelection = selected }
         }
         view.onSubmit = { [weak self] in
-            self?.scheduleDirectoryRefresh()
+            self?.scheduleDirectoryRefresh(discover: true)
             guard let self, self.activity == .blocked, self.codexAction == nil else { return }
             self.reportActivity(.working)
         }
@@ -496,7 +497,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
                               currentDirectory: directory.path)
         }
         isRunning = view.process.running
-        if isRunning { scheduleDirectoryRefresh() }
+        if isRunning { scheduleDirectoryRefresh(discover: true) }
         if !isRunning { view.feed(text: "omux: \(self.connection?.unavailableMessage ?? "could not start \(shell)")\r\n") }
         hub.register(info, screen: { [weak self] in self?.screen() ?? [] }, appearance: { [weak self] in
             guard let self else { return nil }
@@ -645,6 +646,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
 
     func send(_ bytes: Data) {
         guard isRunning, !closed else { return }
+        if bytes.contains(13) || bytes.contains(10) { scheduleDirectoryRefresh(discover: true) }
         view.send(data: Array(bytes)[...])
         if activity == .blocked, codexAction == nil, !agentPermissionPending,
            bytes.contains(0x0D) || bytes.contains(0x0A) {
@@ -840,7 +842,7 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
               let foreground = pid_t(exactly: info.e_tpgid), foreground > 0,
               let name = Self.processName(foreground) else { return }
         // A killed agent may never emit SessionEnd. Drop its logo when the shell takes back the TTY.
-        if foreground == pid, reportedAgent != nil, ["zsh", "bash", "fish", "sh", "nu", "tcsh"].contains(name) {
+        if reportedAgent != nil, ["zsh", "bash", "fish", "sh", "nu", "tcsh"].contains(name) {
             reportedAgent = nil
         }
         let agent = SidebarAgent.foreground(pid: foreground, name: name)
@@ -852,9 +854,14 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
     private func refreshCodexDirectory() {
         guard isRunning, connection?.sshEndpoint == nil, hookDirectory == nil else { return }
         // Some Codex builds do not send OSC 7501. Require their foreground process instead.
-        if !view.codexActive && foregroundAgent != .codex {
-            if footerDirectory != nil { footerDirectory = nil }
-            return
+        // Logo aliases and interpreter launchers are not evidence of a Codex thread.
+        if !view.codexActive {
+            guard let pid = processID, let info = Self.processInfo(pid),
+                  let foreground = pid_t(exactly: info.e_tpgid), foreground > 0,
+                  Self.processName(foreground) == "codex" else {
+                footerDirectory = nil
+                return
+            }
         }
         guard !view.canScroll || view.scrollPosition >= 1 else { return }
         let terminal = view.getTerminal()
@@ -883,15 +890,23 @@ final class TerminalSession: Identifiable, @preconcurrency LocalProcessTerminalV
         return (path as NSString).expandingTildeInPath
     }
 
-    private func scheduleDirectoryRefresh() {
+    private func scheduleDirectoryRefresh(discover: Bool = false) {
+        // A launcher can hand off to a silent agent after the first foreground sample.
+        if discover && connection == nil { discoveryRetries = 12 }
         guard !directoryRefreshScheduled else { return }
         directoryRefreshScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak self] in
-            guard let self else { return }
+            guard let self, !self.closed else { return }
             self.directoryRefreshScheduled = false
             self.refreshDirectory()
             self.refreshForegroundAgent()
             self.refreshCodexDirectory()
+            if self.isRunning, self.sidebarAgent == nil, self.discoveryRetries > 0 {
+                self.discoveryRetries -= 1
+                self.scheduleDirectoryRefresh()
+            } else {
+                self.discoveryRetries = 0
+            }
         }
     }
 

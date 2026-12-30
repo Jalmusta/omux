@@ -50,7 +50,14 @@ function validateWorkspace(data, folder) {
     const name = typeof tab.name === 'string' ? tab.name.trim().replace(/[\x00-\x1f\x7f]/g, '').slice(0, 80) : '';
     const location = typeof tab.folder === 'string' && path.isAbsolute(tab.folder) ? tab.folder : null;
     const link = typeof tab.workLink==='string' && /^https:\/\/(www\.omni-x\.co\.in\/tasks\?id=[a-f0-9-]{36}|github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)$/.test(tab.workLink);
-    return { id, tree, ...(link ? {workLink:tab.workLink}:{}), ...(tab.pinned === true ? { pinned: true } : {}), ...(location ? {folder:location}:{}), ...(Number.isSafeInteger(tab.order) ? { order: tab.order } : {}), ...(name ? { name } : {}), active: panes.has(tab.active) ? tab.active : panes.values().next().value };
+    const details = {};
+    if (Number.isInteger(tab.fontSize) && tab.fontSize >= 9 && tab.fontSize <= 26) details.fontSize = tab.fontSize;
+    if ([500,2000,5000,10000].includes(tab.scrollback)) details.scrollback = tab.scrollback;
+    for (const key of ['note','group']) {
+      const value = typeof tab[key] === 'string' && tab[key].replace(/[\x00-\x1f\x7f]/g,' ').trim();
+      if (value) details[key] = value.slice(0,key === 'note' ? 400 : 80);
+    }
+    return { id, tree, ...details, ...(link ? {workLink:tab.workLink}:{}), ...(tab.pinned === true ? { pinned: true } : {}), ...(location ? {folder:location}:{}), ...(Number.isSafeInteger(tab.order) ? { order: tab.order } : {}), ...(name ? { name } : {}), active: panes.has(tab.active) ? tab.active : panes.values().next().value };
   });
   const requested = new Set(Array.isArray(data.retained) ? data.retained : []);
   const retained = [...paneIDs].filter(id => requested.has(id));

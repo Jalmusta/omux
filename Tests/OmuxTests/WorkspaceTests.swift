@@ -592,7 +592,8 @@ func waitForScreen(_ hub: SessionHub, _ id: UUID, containing marker: String) asy
     #expect(workspace.sidebarBranch == "my-branch")
     #expect(first.refreshDirectory().resolvingSymlinksInPath() == root.resolvingSymlinksInPath())
     workspace.focusedPaneID = right.id
-    #expect(workspace.sidebarFolder == root)
+    // The process directory may already have resolved /var to /private/var.
+    #expect(workspace.sidebarFolder.resolvingSymlinksInPath() == root.resolvingSymlinksInPath())
     #expect(workspace.sidebarBranch == nil)
     workspace.focusedPaneID = left.id
     workspace.name = "Pinned project"

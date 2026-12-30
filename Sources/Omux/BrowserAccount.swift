@@ -36,7 +36,7 @@ final class BrowserAccount {
 
     private(set) var signInURL: URL?
     @ObservationIgnored private var loginPage: DesktopLoginPage?
-    @ObservationIgnored private var pending: BrowserSignInAttempt?
+    @ObservationIgnored private var pending: (attempt: BrowserSignInAttempt, api: SupabaseAuthAPI)?
     @ObservationIgnored private var pendingLocal: LocalBrowserSignIn?
     @ObservationIgnored private var timeout: Task<Void, Never>?
     @ObservationIgnored private var session: SupabaseAccountSession?
@@ -227,13 +227,14 @@ final class BrowserAccount {
                      fetch: SupabaseAuthAPI.Fetch? = nil) async {
         guard (phase == .signedOut || (phase == .signedIn && needsAuthorization)), let project else { return }
         let attempt = BrowserSignInAttempt()
-        pending = attempt
+        let api = SupabaseAuthAPI(project: project, fetch: fetch)
+        pending = (attempt, api)
         phase = .waitingForBrowser
         message = nil
         canRetrySession = false
         timeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(BrowserSignInAttempt.lifetime))
-            guard !Task.isCancelled, let self, self.pending?.id == attempt.id else { return }
+            guard !Task.isCancelled, let self, self.pending?.attempt.id == attempt.id else { return }
             self.cancelSignIn()
             self.message = "Sign-in timed out. Start again when you’re ready."
         }
@@ -243,27 +244,26 @@ final class BrowserAccount {
                 try await openPage(google)
                 return
             }
-            let api = SupabaseAuthAPI(project: project, fetch: fetch)
             let page = try DesktopLoginPage(google: google) { [weak self] form in
-                guard let self, pending?.id == attempt.id, phase == .waitingForBrowser else { return false }
+                guard let self, pending?.attempt.id == attempt.id, phase == .waitingForBrowser else { return false }
                 do {
                     guard let code = form.code else {
                         try await api.sendEmailCode(form.email)
-                        return pending?.id == attempt.id
+                        return pending?.attempt.id == attempt.id
                     }
                     let updated = try await api.verifyEmail(form.email, code: code)
-                    guard pending?.id == attempt.id, phase == .waitingForBrowser else { return false }
+                    guard pending?.attempt.id == attempt.id, phase == .waitingForBrowser else { return false }
                     completeBrowserLogin(updated, project: project)
                     return true
                 } catch { return false }
             }
             loginPage = page
             let url = try await page.start()
-            guard pending?.id == attempt.id else { return }
+            guard pending?.attempt.id == attempt.id else { return }
             signInURL = url
             try await openPage(url)
         } catch {
-            guard pending?.id == attempt.id else { return }
+            guard pending?.attempt.id == attempt.id else { return }
             cancelSignIn()
             message = (error as? BrowserAuthError)?.localizedDescription ?? "Couldn’t open the default browser."
         }
@@ -331,7 +331,7 @@ final class BrowserAccount {
             message = nil
             return
         }
-        guard phase == .waitingForBrowser, let attempt = pending, let project,
+        guard phase == .waitingForBrowser, let (attempt, api) = pending, let project,
               let result = attempt.result(from: url) else { return }
         clearPending()
         guard case .code(let code) = result else {
@@ -341,7 +341,7 @@ final class BrowserAccount {
         }
         phase = .confirming
         do {
-            let session = try await SupabaseAuthAPI(project: project).exchange(code: code, verifier: attempt.verifier)
+            let session = try await api.exchange(code: code, verifier: attempt.verifier)
             completeBrowserLogin(session, project: project)
         } catch {
             phase = session == nil ? .signedOut : .signedIn

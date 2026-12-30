@@ -283,7 +283,7 @@
     const models = leaves(tab.tree);
     const {agents, detail} = terminalTools.indicators(models, tab.active, panes);
     label.dataset.indicators = detail;
-    label.title = [name, detail, info.branch, folder, tab.workLink].filter(Boolean).join(' · ');
+    label.title = [name, tab.group, tab.note, detail, info.branch, folder, tab.workLink].filter(Boolean).join(' · ');
     label.dataset.detail = [info.branch,folder].filter(Boolean).join(' · ');
     label.textContent = name;
 
@@ -516,6 +516,12 @@
   }
 
   let appearance = {};
+  function terminalSettings(tab) {
+    return {fontSize:tab?.fontSize ?? appearance.fontSize ?? 14,scrollback:tab?.scrollback ?? 5000};
+  }
+  function ownerTab(model) {
+    return workspace.tabs.find(tab => leaves(tab.tree).some(item=>item.id === model.id));
+  }
   let openChanges;
   function setupCommands() {
     openChanges=()=>showCommands(true);
@@ -548,7 +554,7 @@
           if (!Object.keys(options).length) throw Error('No supported settings in ~/.config/ghostty/config');
           appearance = options;
           for (const current of panes.values()) {
-            current.terminal.options = options;
+            current.terminal.options = {...options,...terminalSettings(ownerTab(current.model))};
             fitPane(current);
           }
         } catch (e) { report(e); }
@@ -740,7 +746,7 @@
       const shell = await api.terminal.start({ id, folder: tab.folder, profile: pane.model.profile, ...target, resumeOnly });
       if (!isCurrent()) return;
       if (!shell) throw Error('Terminal closed.');
-      if (shell.agent) pane.agent = shell.agent;
+      if (shell.agent && !startup.agentChanged) pane.agent = shell.agent;
       if (shell.history) {
         pane.replaying = true;
         await terminalReplay.restore(pane.terminal, shell, target, isCurrent);
@@ -752,8 +758,7 @@
       // Live output may arrive before the start reply or while xterm parses history.
       // Parse it at the requested PTY size before fitting to any newer layout.
       while (isCurrent() && startup.output.length) {
-        const data = startup.output.splice(0).join('');
-        await new Promise(resolve => pane.terminal.write(data, resolve));
+        await new Promise(resolve => pane.output.flush(startup.output.splice(0), resolve));
       }
       if (!isCurrent()) return;
       pane.starting = null;
@@ -784,7 +789,8 @@
   api.terminal.onAgent?.((id, agent) => {
     const pane = sessions.get(id);
     if (!pane) return;
-    pane.agent = agent;
+    if (pane.starting) pane.starting.agentChanged = true;
+    terminalTools.agentChanged(pane, agent);
     updateStatuses();
   });
   function terminalExited(pane, id, code) {
@@ -837,8 +843,8 @@
     const view = document.createElement('div');
     view.className = 'terminal-view';
     const terminal = new window.Terminal({
-      fontFamily: 'Cascadia Mono, Consolas, monospace', fontSize: 14, cursorBlink: true,
-      theme: { background: '#0c0c0c', foreground: '#eeeeee' }, scrollback: 5000, ...appearance
+      fontFamily: 'Cascadia Mono, Consolas, monospace', cursorBlink: true,
+      theme: { background: '#0c0c0c', foreground: '#eeeeee' }, ...appearance, ...terminalSettings(ownerTab(model))
     });
     const fit = new window.FitAddon.FitAddon();
     terminal.loadAddon(fit);
@@ -852,14 +858,16 @@
       if (text) api.workspace.copy(text).catch(report);
       if (!terminal.hasSelection()) snapshot = null;
     };
+    pane.output = terminalTools.liveOutput(terminal);
     let queued = [];
+    pane.pendingOutput = () => pane.starting?.output ?? (selecting ? queued : null);
     let size = 0;
     function release() {
       if (!selecting) return;
       selecting = false;
       window.removeEventListener('mouseup', release);
       snapshot = capture();
-      if (queued.length) terminal.write(queued.join(''));
+      if (queued.length) pane.output.flush(queued);
       queued = [];
       size = 0;
     }
@@ -1011,7 +1019,7 @@
     function updateRequest(kind,value) {
       const last = state.snapshot().attentionID;
       state.update(kind,value);
-      if (!pane.replaying && kind === 'status' && pane.codex !== state.active()) {
+      if (!pane.replaying && kind === 'status' && pane.output.acceptsStatus() && pane.codex !== state.active()) {
         pane.codex = state.active();
         updateStatuses();
       }
@@ -1033,6 +1041,7 @@
     }
     pane.clearRequest = () => {
       pane.agent = null;
+      pane.codex = false;
       snapshot = null;
       updateRequest('status','state=clear');
     };
@@ -1313,25 +1322,97 @@
     byId('branch').hidden = !branch;
   }
   const naming = byId('naming');
-  byId('rename').onclick = () => {
-    byId('workspace-name').value = activeTab().name || '';
+  let editingTab;
+  function editWorkspace(tab, details = false) {
+    if (!byId('local-preview').hidden) byId('close-preview').click();
+    editingTab = tab;
+    byId('workspace-name').value = tab.name || '';
+    byId('workspace-details').hidden = !details;
+    byId('workspace-note').value = tab.note || '';
+    byId('workspace-group').value = tab.group || '';
+    byId('workspace-font').value = tab.fontSize ?? '';
+    byId('workspace-scrollback').value = tab.scrollback ?? '';
     naming.returnValue = '';
     naming.showModal();
-  };
+  }
+  byId('rename').onclick = () => editWorkspace(activeTab());
   naming.onclose = () => {
-    if (naming.returnValue !== 'save') return;
-    activeTab().name = byId('workspace-name').value.trim();
+    if (naming.returnValue !== 'save' || !workspace.tabs.includes(editingTab)) return;
+    editingTab.name = byId('workspace-name').value.trim();
+    if (!byId('workspace-details').hidden) {
+      editingTab.note = byId('workspace-note').value.trim();
+      editingTab.group = byId('workspace-group').value.trim();
+      editingTab.fontSize = Number(byId('workspace-font').value) || undefined;
+      editingTab.scrollback = Number(byId('workspace-scrollback').value) || undefined;
+      for (const model of leaves(editingTab.tree)) {
+        const pane = panes.get(model.id);
+        if (pane) pane.terminal.options = terminalSettings(editingTab);
+      }
+    }
     render();
     save();
   };
-  for (const [id, offset] of [['up', -1], ['down', 1]]) {
-    byId(id).onclick = () => {
-      const index = workspace.tabs.indexOf(activeTab());
-      if (!workspace.tabs[index + offset]) return;
-      workspace.tabs.splice(index + offset, 0, ...workspace.tabs.splice(index, 1));
+  function canMove(tab, offset) {
+    const index = workspace.tabs.indexOf(tab);
+    const neighbor = workspace.tabs[index + offset];
+    return index >= 0 && !!neighbor && !!neighbor.pinned === !!tab.pinned;
+  }
+  function moveWorkspace(tab, offset) {
+    if (!canMove(tab,offset)) return;
+    const index = workspace.tabs.indexOf(tab);
+    workspace.tabs.splice(index + offset, 0, ...workspace.tabs.splice(index, 1));
+    render();
+    save();
+  }
+  byId('up').onclick = () => moveWorkspace(activeTab(),-1);
+  byId('down').onclick = () => moveWorkspace(activeTab(),1);
+
+  const pullRequests = new WeakMap();
+  async function workspaceActivity(tab, kind) {
+    if (!byId('local-preview').hidden) byId('close-preview').click();
+    const dialog = document.createElement('dialog');
+    const heading = document.createElement('strong');
+    heading.textContent = kind === 'build' ? 'Build Status and Log' : 'Pull Request Status';
+    const text = document.createElement('div');
+    text.className = 'workspace-activity';
+    text.setAttribute('role','status');
+    text.textContent = 'Loading…';
+    let result;
+    const open = button(kind === 'build' ? 'Open Build Log' : 'Open PR', () =>
+      api.workspace.openActivity(result.handle).catch(report));
+    open.hidden = true;
+    dialog.append(heading,text,open,button('Done',()=>dialog.close()));
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    try {
+      result = await api.workspace.activity(tab.folder,kind);
+      if (!dialog.open) return;
+      text.textContent = result.text;
+      if (kind === 'pr') {
+        pullRequests.set(tab,result);
+        open.textContent = 'Open PR #'+result.number;
+      }
+      open.hidden = false;
+    } catch (error) { text.textContent = error.message; }
+  }
+  async function workspaceMenu(tab) {
+    const cached = pullRequests.get(tab);
+    const pr = cached?.branch === project(tab).branch ? cached : undefined;
+    const action = await api.workspace.menu({pinned:!!tab.pinned,up:canMove(tab,-1),down:canMove(tab,1),
+      number:pr?.number});
+    if (!action || !workspace.tabs.includes(tab)) return;
+    if (action === 'pin') {
+      tab.pinned = !tab.pinned;
       render();
       save();
-    };
+    } else if (action === 'rename' || action === 'details') editWorkspace(tab,action === 'details');
+    else if (action === 'up' || action === 'down') moveWorkspace(tab,action === 'up' ? -1 : 1);
+    else if (action === 'open') {
+      const result = pr ?? await api.workspace.activity(tab.folder,'pr');
+      await api.workspace.openActivity(result.handle);
+    }
+    else if (action === 'pr' || action === 'build') await workspaceActivity(tab,action);
   }
 
   function render() {
@@ -1351,7 +1432,11 @@
         selectTab(tab);
       });
       describeTab(select, tab, names.get(tab.id));
-      select.ondblclick = () => byId('rename').click();
+      select.ondblclick = () => editWorkspace(tab);
+      item.oncontextmenu = event => {
+        event.preventDefault();
+        workspaceMenu(tab).catch(report);
+      };
       select.setAttribute('aria-current', String(tab.id === workspace.active));
       const close = button('×', () => closeTab(tab));
       close.setAttribute('aria-label', `Close terminal tab ${index + 1}`);
@@ -1373,8 +1458,8 @@
     const limit = workspace.tabs.flatMap(tab => leaves(tab.tree)).length >= 16;
     for (const id of ['new-tab', 'split-right', 'split-down']) byId(id).disabled = limit;
     const index = workspace.tabs.indexOf(tab);
-    byId('up').disabled = index === 0 || !!workspace.tabs[index-1].pinned !== !!tab.pinned;
-    byId('down').disabled = index === workspace.tabs.length - 1 || !!workspace.tabs[index+1].pinned !== !!tab.pinned;
+    byId('up').disabled = !canMove(tab,-1);
+    byId('down').disabled = !canMove(tab,1);
     byId('rename').disabled = false;
     tabs.children[index].scrollIntoView({ block: 'nearest' });
     updateStatuses();

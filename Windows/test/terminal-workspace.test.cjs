@@ -15,6 +15,11 @@ const { resolveShell, terminalSessions } = require('../src/terminal.cjs');
 const { createWSLProfiles } = require('../src/wsl.cjs');
 const { freshWorkspace, validateWorkspace, loadWorkspace, saveWorkspace } = require('../src/workspace.cjs');
 
+// On Linux, the workspace accepts only Bash and sh. Other hosts exercise the
+// Windows profile resolver with a mocked filesystem and terminal processes.
+const linux = process.platform === 'linux';
+const defaultProfile = linux ? 'bash' : 'powershell';
+const secondaryProfile = linux ? 'sh' : 'cmd';
 const resolveTestShell = profile => resolveShell(profile, {}, () => true);
 
 function temporary(t) {
@@ -23,7 +28,7 @@ function temporary(t) {
   return dir;
 }
 
-test('shell profiles use system paths and prefer PowerShell 7', () => {
+test('shell profiles use system paths and prefer PowerShell 7', { skip: linux }, () => {
   const env = { SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' };
   assert.deepEqual(resolveShell('powershell', env, () => true), {
     name: 'PowerShell 7', file: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe', args: ['-NoLogo']
@@ -32,7 +37,7 @@ test('shell profiles use system paths and prefer PowerShell 7', () => {
   assert.equal(resolveShell('cmd', env, () => true).file, 'C:\\Windows\\System32\\cmd.exe');
 });
 
-test('an unavailable Command Prompt reports how to retry and leaves the pane reusable', async t => {
+test('an unavailable Command Prompt reports how to retry and leaves the pane reusable', { skip: linux }, async t => {
   const folder = temporary(t);
   const systemRoot = { SystemRoot: 'D:/Windows' };
   const expected = path.win32.join('D:/Windows', 'System32', 'cmd.exe');
@@ -104,8 +109,8 @@ test('terminal sessions isolate output and input, coalesce resize, and close ind
   });
   const firstID = randomUUID();
   const secondID = randomUUID();
-  await session.start({ id: firstID, profile: 'powershell', cols: 80, rows: 24 }, folder);
-  await session.start({ id: secondID, profile: 'cmd', cols: 80, rows: 24 }, folder);
+  await session.start({ id: firstID, profile: defaultProfile, cols: 80, rows: 24 }, folder);
+  await session.start({ id: secondID, profile: secondaryProfile, cols: 80, rows: 24 }, folder);
   const [first, second] = processes;
   assert.equal(first.options.cwd, folder);
   assert.equal(first.options.useConpty, true);
@@ -148,8 +153,8 @@ test('workspace shutdown waits for all exits, including panes already closing', 
   });
   const folder = temporary(t);
   const firstID = randomUUID();
-  await workspace.start({ id: firstID, profile: 'powershell', cols: 80, rows: 24 }, folder);
-  await workspace.start({ id: randomUUID(), profile: 'cmd', cols: 80, rows: 24 }, folder);
+  await workspace.start({ id: firstID, profile: defaultProfile, cols: 80, rows: 24 }, folder);
+  await workspace.start({ id: randomUUID(), profile: secondaryProfile, cols: 80, rows: 24 }, folder);
   workspace.close(firstID);
   let finished = false;
   const shutdown = workspace.closeAll().then(() => { finished = true; });
@@ -169,7 +174,7 @@ test('workspace shutdown waits for all exits, including panes already closing', 
 test('rejects a missing project and an unknown terminal profile before spawning', async t => {
   const root = temporary(t);
   const session = terminalSessions({}, { spawn: () => assert.fail('Unexpected shell launch') });
-  const request = { id: randomUUID(), profile: 'powershell', cols: 80, rows: 24 };
+  const request = { id: randomUUID(), profile: defaultProfile, cols: 80, rows: 24 };
   await assert.rejects(session.start(request, path.join(root, 'missing')), /project folder is unavailable/);
   await assert.rejects(session.start({ ...request, profile: 'foreign.exe' }, root), /Invalid terminal session/);
 });
@@ -267,7 +272,7 @@ test('Windows shells run commands while WSL discovery is pending and after it fa
     }
   });
 
-test('a pending WSL launch leaves local shells available and cannot spawn after closing its pane', async t => {
+test('a pending WSL launch leaves local shells available and cannot spawn after closing its pane', { skip: linux }, async t => {
   const { promise, resolve } = Promise.withResolvers();
   const spawned = [];
   let signal;
@@ -295,7 +300,7 @@ test('a pending WSL launch leaves local shells available and cannot spawn after 
   await shutdown;
 });
 
-test('cancelling the close warning lets a pending WSL shell finish starting', async t => {
+test('cancelling the close warning lets a pending WSL shell finish starting', { skip: linux }, async t => {
   const { promise, resolve } = Promise.withResolvers();
   let onExit;
   let signal;
@@ -347,7 +352,7 @@ test('cancelling the close warning lets a pending WSL shell finish starting', as
   assert.equal(terminal.runningOrStarting(id), false);
 });
 
-test('a WSL terminal starts ConPTY at the latest pane size and keeps the fallback notice', async () => {
+test('a WSL terminal starts ConPTY at the latest pane size and keeps the fallback notice', { skip: linux }, async () => {
   const { promise, resolve } = Promise.withResolvers();
   const calls = [];
   let onExit;
@@ -381,7 +386,7 @@ test('recovers the previous project and layout from a truncated primary file', t
   const workspace = freshWorkspace(dir);
   const tab = workspace.tabs[0];
   const first = { ...tab.tree, output: 'private terminal output', pid: 123 };
-  const second = { id: randomUUID(), profile: 'wsl:Custom Linux é' };
+  const second = { id: randomUUID(), profile: linux ? 'sh' : 'wsl:Custom Linux é' };
   tab.tree = { axis: 'rows', ratio: 0.6, first, second };
   tab.active = second.id;
   const clean = validateWorkspace(workspace, dir);
@@ -414,7 +419,7 @@ test('rejects invalid or oversized backups and distinguishes a damaged layout fr
     const damaged = loadWorkspace(file);
     assert.equal(damaged.recovery, 'fresh');
     assert.equal(damaged.workspace.folder, null);
-    assert.equal(damaged.workspace.tabs[0].tree.profile, 'powershell');
+    assert.equal(damaged.workspace.tabs[0].tree.profile, defaultProfile);
   }
 });
 

@@ -74,8 +74,19 @@
   <dialog id="naming">
     <form method="dialog">
       <label>Workspace name <input id="workspace-name" maxlength="80" autofocus></label>
+      <div id="workspace-details" hidden>
+        <label>Description <input id="workspace-note" maxlength="400"></label>
+        <label>Group <input id="workspace-group" maxlength="80"></label>
+        <label>Terminal font size <input type="number" min="9" max="26" id="workspace-font" placeholder="Use settings"></label>
+        <label>Scrollback lines
+          <select id="workspace-scrollback">
+            <option value="">Use settings</option>
+            <option>500</option><option>2000</option><option>5000</option><option>10000</option>
+          </select>
+        </label>
+      </div>
       <button value="save">Save</button>
-      <button value="cancel">Cancel</button>
+      <button value="cancel" formnovalidate>Cancel</button>
     </form>
   </dialog>
   <dialog id="connection">
