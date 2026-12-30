@@ -140,8 +140,7 @@ struct WorkspaceView: View {
     @AppStorage("WorkspaceSidebarCompactRows") private var compactSidebar = false
     @AppStorage(WorkspaceShortcuts.defaultsKey) private var storedShortcuts = ""
 
-    var body: some View {
-        let workspace = model.active
+    private func workspaceLayout(_ workspace: Workspace) -> some View {
         VStack(spacing: 0) {
             HSplitView {
                 if model.windowsVisible {
@@ -194,6 +193,10 @@ struct WorkspaceView: View {
         .preferredColorScheme(.dark)
         .navigationTitle(workspace.title == "omux" ? "omux" : "\(workspace.title) — omux")
         .navigationDocument(workspace.folder)
+    }
+
+    private func workspaceToolbar(_ workspace: Workspace) -> some View {
+        workspaceLayout(workspace)
         .alert("Rename Workspace", isPresented: Binding(
             get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }
         ), presenting: renameTarget) { target in
@@ -225,6 +228,10 @@ struct WorkspaceView: View {
                 }
             }
         }
+    }
+
+    private func workspaceSheets(_ workspace: Workspace) -> some View {
+        workspaceToolbar(workspace)
         .onChange(of: model.account.phase) { previous, current in
             if current == .signedIn, previous == .waitingForBrowser || previous == .confirming {
                 windows.raiseActiveWindow()
@@ -276,6 +283,10 @@ struct WorkspaceView: View {
                 SSHPortForwardView(endpoint: endpoint, workspace: workspace, model: model)
             }
         }
+    }
+
+    private func utilitySheets(_ workspace: Workspace) -> some View {
+        workspaceSheets(workspace)
         .sheet(isPresented: $model.showsKeyboardShortcuts) {
             KeyboardShortcutsView()
         }
@@ -321,6 +332,11 @@ struct WorkspaceView: View {
         } message: {
             Text(model.error ?? "")
         }
+    }
+
+    var body: some View {
+        let workspace = model.active
+        utilitySheets(workspace)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.active.refresh()
         }
@@ -552,7 +568,11 @@ struct WorkspaceView: View {
         let pending = workspace.pendingApprovalCount
         let approvalLabel = pending == 1 ? "Approval needed" : "\(pending) approvals needed"
         let needsAttention = pending > 0 || !unread.isEmpty
-        let statuses = workspace.tree.panes.flatMap(\.tabs).compactMap { tab -> String? in
+        let tabs = workspace.tree.panes.flatMap(\.tabs)
+        let indicators = WorkspaceIndicators(tabs: tabs, focusedID: workspace.focusedPane.selectedID)
+        let status = pending > 0 ? approvalLabel :
+            (unread.isEmpty ? (workspace.isPinned ? "Pinned" : "") : "\(unread.count) unread alerts")
+        let statuses = tabs.compactMap { tab -> String? in
             guard case .terminal(let terminal) = tab.content else { return nil }
             if !terminal.isRunning { return "Exited" }
             return terminal.activity?.rawValue.capitalized ?? "Running"
@@ -563,16 +583,39 @@ struct WorkspaceView: View {
                 model.select(workspace)
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: needsAttention ? "bell.fill" : workspace.isPinned ? "pin.fill" : "macwindow")
+                    if indicators.agents.isEmpty {
+                        Image(systemName: needsAttention ? "bell.fill" : workspace.isPinned ? "pin.fill" : "macwindow")
+                            .frame(width: 15)
+                            .foregroundStyle(needsAttention ? Color.yellow : (active ? Color.white : Palette.muted))
+                            .accessibilityHidden(true)
+                    } else {
+                        VStack(spacing: 1) {
+                            ForEach(indicators.agents.prefix(2), id: \.self) { agent in
+                                SidebarAgentLogo(agent: agent)
+                                    .scaleEffect(indicators.agents.count > 1 ? 0.88 : 1)
+                                    .frame(height: indicators.agents.count > 1 ? 16 : 18)
+                            }
+                        }
                         .frame(width: 15)
-                        .foregroundStyle(needsAttention ? Color.yellow : (active ? Color.white : Palette.muted))
-                        .accessibilityHidden(true)
+                        .foregroundStyle(active ? .white : Palette.text)
+                    }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(workspace.title)
-                            .truncationMode(.middle)
-                            .font(.system(size: 12, weight: active ? .semibold : .medium))
-                            .foregroundStyle(active ? .white : Palette.text)
-                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(workspace.title)
+                                .truncationMode(.middle)
+                                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? .white : Palette.text)
+                                .lineLimit(1)
+                            if !indicators.agents.isEmpty && (needsAttention || workspace.isPinned) {
+                                Image(systemName: needsAttention ? "bell.fill" : "pin.fill")
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(needsAttention ? Color.yellow : (active ? .white : Palette.muted))
+                                    .accessibilityHidden(true)
+                            }
+                            if indicators.tabCount > 1 {
+                                SidebarTabCount(count: indicators.tabCount, active: active)
+                            }
+                        }
                         if pending > 0 {
                             Text(approvalLabel)
                                 .font(.caption.weight(.semibold))
@@ -638,10 +681,9 @@ struct WorkspaceView: View {
             }
             .buttonStyle(SidebarRowStyle(selected: false, hoverBackground: active ? .white.opacity(0.12) : Palette.chrome))
             .modifier(WorkspaceAttachmentDrop(model: model, workspace: workspace))
-            .help(workspace.sidebarFolder.path)
+            .help([workspace.sidebarFolder.path, indicators.summary].filter { !$0.isEmpty }.joined(separator: "\n"))
             .accessibilityAddTraits(active ? [.isSelected] : [])
-            .accessibilityValue(pending > 0 ? approvalLabel :
-                (unread.isEmpty ? (workspace.isPinned ? "Pinned" : "") : "\(unread.count) unread alerts"))
+            .accessibilityValue([status, indicators.summary].filter { !$0.isEmpty }.joined(separator: ", "))
             if model.showsShortcutHints, let shortcutNumber {
                 ShortcutBadge(keys: "⌘\(shortcutNumber)")
                     .frame(width: 28)

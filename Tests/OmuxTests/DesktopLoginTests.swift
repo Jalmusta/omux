@@ -104,3 +104,42 @@ import Testing
     let (_, response) = try await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 3))
     #expect((response as? HTTPURLResponse)?.statusCode == 200)
 }
+
+@MainActor
+@Test func desktopGoogleCallbackCompletesOnlyTheCurrentAttemptOnce() async throws {
+    let suite = "app.omux.google.\(UUID())"
+    let prefs = try #require(UserDefaults(suiteName: suite))
+    defer { prefs.removePersistentDomain(forName: suite) }
+    let project = try SupabaseProject(url: "https://fixture.supabase.co", publicKey: "sb_publishable_fixture")
+    prefs.set(try JSONEncoder().encode(project), forKey: "SupabaseProject.v1")
+    var saves = 0
+    let account = BrowserAccount(defaults: prefs, sessionAccess: .init(
+        avatarImage: { _, _ in nil }, read: { _, _ in nil }, write: { _, _, _ in saves += 1 }))
+    let user = UUID()
+    var page: URL?
+    await account.startSignIn(openPage: { page = $0 }, fetch: { request in
+        let url = try #require(request.url)
+        #expect(url.query == "grant_type=pkce")
+        let fields = try JSONDecoder().decode([String: String].self, from: request.httpBody ?? Data())
+        #expect(fields["auth_code"] == "fixture-code")
+        #expect(fields["code_verifier"]?.isEmpty == false)
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let json = """
+        {"access_token":"fixture","refresh_token":"fixture","expires_in":3600,"user":{"id":"\(user)"}}
+        """
+        return (Data(json.utf8), response)
+    })
+    defer { account.cancelSignIn() }
+    let items = URLComponents(url: try #require(page), resolvingAgainstBaseURL: false)?.queryItems
+    let redirect = try #require(items?.first { $0.name == "redirect_to" }?.value)
+    let code = URLQueryItem(name: "code", value: "fixture-code")
+    let callback = try #require(URL(string: redirect)).appending(queryItems: [code])
+    await account.handleCallback(BrowserSignInAttempt().callback.appending(queryItems: [code]))
+    #expect(account.phase == .waitingForBrowser)
+    #expect(saves == 0)
+    await account.handleCallback(callback)
+    await account.handleCallback(callback)
+    #expect(account.phase == .signedIn)
+    #expect(account.identity?.id == user)
+    #expect(saves == 1)
+}

@@ -49,6 +49,8 @@ jobs:
           npm run check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm test
+      - name: Check Windows signing safeguards with simulated certificates
+        run: pwsh -NoProfile -File ./scripts/test-signing.ps1
       - name: Build the Windows x64 preview installer
         env:
           OMUX_UPDATE_PUBLIC_KEY: ${{ vars.OMUX_UPDATE_PUBLIC_KEY }}

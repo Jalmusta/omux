@@ -56,6 +56,10 @@ Some programs ring the terminal bell when a command completes or a key has no ef
 
 The Mac sidebar shows a bell and alert text beside a workspace that needs attention. Select the workspace or click inside its terminal to mark alerts read. **Approval needed** stays visible until the request ends, even in compact rows. If several tabs or panes are waiting for approval, the row shows their count. Open Notifications to revisit the alert. Select a workspace in the Windows sidebar to switch to it. The active row is blue. Click **+** to open a new workspace and shell in the current folder, or use the adjacent menu to open a different folder. The arrows navigate your workspace history, and the bell shows terminal alerts.
 
+The sidebar shows logos for detected coding agents such as Codex, Claude Code and Antigravity. A generic AI icon represents other recognized tools. When several terminals are open, the count shows tabs on Mac and panes on Windows and Linux.
+
+Right-click a workspace to pin, rename, edit its details or move it. On Windows and Linux, **Pull Request Status** and **Open PR** use the current branch in the clicked folder. **Build Status and Log** links to GitHub Actions. See [Windows and Linux setup](../Windows/README.md) for GitHub CLI requirements.
+
 The macOS menu bar includes terminal alerts under **Notifications**, workspace navigation under **History**, and a keyboard shortcut reference under **Help**.
 Hold **⌘** on its own to reveal shortcut hints on the title bar and Windows sidebar. Release it to hide them.
 
@@ -113,9 +117,17 @@ Use `omuxctl browser list` to find tab IDs. Local web apps can be tested with th
 
 **Settings → Terminal → Import Profile** accepts Apple Terminal profiles, Ghostty configuration, and iTerm2 color presets. Omux imports supported ANSI colors, terminal text, background, cursor and selection colors, and available fixed-width fonts. See the [Terminal Appearance Import Walkthrough](terminal-appearance-import.md) for step-by-step instructions. **Settings → Shortcuts** supports remapping and two-step chords such as `ctrl+b, d` for the listed actions. [Ghostty configuration](https://ghostty.org/docs/config/reference/)
 
+## Copy terminal text on Mac
+
+Select text and press **⌘C**. Omux removes trailing spaces and tries to reconnect prose, URLs and paths that interactive tools such as Codex wrap at the right edge. Some tools draw line breaks that look identical to intentional newlines.
+
+Use **Edit → Copy Terminal Selection Verbatim** to keep the original spacing and line breaks. Use **Edit → Copy Terminal Selection as One Line** for a single command spread over several rows. Check the result before running it.
+
+On Windows and Linux, the same wrapping rules reconnect likely URLs and paths, even when a wrapped segment is a shell keyword like `if`. Intentional shell control lines stay separate. See [desktop copy options](../Windows/README.md).
+
 ## Browser sign-in
 
-When signed out, click the account icon in the Mac toolbar. Omux opens a temporary sign-in page in your default browser on this Mac at `127.0.0.1`. Choose **Continue with Google** and allow the browser to open Omux, or enter your existing Omnix email and verification code. Omux saves the session in Keychain and brings the desktop window forward. The sign-in attempt expires in ten minutes. If you close the tab, open Account, cancel the pending sign-in and start again.
+When signed out, click the account icon in the Mac toolbar. Omux opens a temporary sign-in page in your default browser on this Mac at `127.0.0.1`. Choose **Continue with Google** and allow the browser to open Omux, or enter your existing Omnix email and verification code. Omux saves the session in Keychain and returns you to the existing Omux window. The sign-in attempt expires in ten minutes. If you close the tab, open Account, cancel the pending sign-in and start again.
 
 **Create an account** opens registration in another tab. Return to the sign-in page after registration. Google requires the Supabase redirect allowlist entry `app.omux.desktop://auth/callback/*`. If the browser lands on the website, use the email-code option and check this setting.
 

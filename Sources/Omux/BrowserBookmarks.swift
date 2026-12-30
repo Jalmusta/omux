@@ -6,6 +6,13 @@ nonisolated struct BrowserBookmark: Codable, Identifiable, Sendable {
     let title: String
     var id: URL { url }
 
+    func matches(search: String) -> Bool {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty
+            || title.localizedStandardContains(query)
+            || url.absoluteString.localizedStandardContains(query)
+    }
+
     static func parseHTML(_ data: Data) throws -> [BrowserBookmark] {
         let xml = try XMLDocument(data: data, options: [.documentTidyHTML, .nodeLoadExternalEntitiesNever])
         let links = try xml.nodes(forXPath: "//a[@href]")
@@ -32,9 +39,7 @@ struct BrowserBookmarksView: View {
     @ViewState private var search = ""
 
     var body: some View {
-        let items = model.services.bookmarks.filter {
-            search.isEmpty || $0.title.localizedStandardContains(search) || $0.url.absoluteString.localizedStandardContains(search)
-        }
+        let items = model.services.bookmarks.filter { $0.matches(search: search) }
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Browser Bookmarks").font(.headline)

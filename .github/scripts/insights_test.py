@@ -61,7 +61,8 @@ class IntelligenceTests(unittest.TestCase):
             path = Path(folder) / "event.json"
             with patch.dict(os.environ, GITHUB_EVENT_PATH=str(path), WELCOME="true"):
                 path.write_text(json.dumps(payload))
-                insights.event()
+                # Recover a missed opening notification after a newer head is pushed.
+                insights.event(dict(payload, action="reconcile"))
                 api.assert_called_once()
                 pages.side_effect = [[], [{"body": insights.MARKER}]]
                 insights.event()
